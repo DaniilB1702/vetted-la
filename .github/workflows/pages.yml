@@ -27,7 +27,10 @@ jobs:
       - name: Кэш геокодера
         uses: actions/cache@v4
         with:
-          path: .cache/geocode.json
+          path: |
+            .cache/geocode.json
+            .cache/osm_food.tsv
+            .cache/osm_shop.tsv
           key: geocode-${{ github.run_id }}
           restore-keys: geocode-
       - name: Собрать данные LA County

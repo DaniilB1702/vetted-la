@@ -220,11 +220,22 @@ function addLayers() {
   });
 }
 
+// Выбранное место рисуется отдельным маркером точно на месте точки — саму точку скрываем,
+// чтобы цифра не дублировалась.
+function hideSelectedPoint() {
+  mapReady.then(() => {
+    const base = ['!', ['has', 'point_count']];
+    const f = current == null ? base : ['all', base, ['!=', ['get', 'i'], current]];
+    for (const id of ['pt', 'pt-n']) if (map.getLayer(id)) map.setFilter(id, f);
+  });
+}
+
 function refreshMap() {
   mapReady.then(() => {
     addLayers();
     map.getSource('places').setData(geojson());
     map.setPaintProperty('cl', 'circle-color', bandExpr(['/', ['get', 'sum'], ['get', 'point_count']]));
+    hideSelectedPoint();
   });
   drawFavs();
 }
@@ -459,7 +470,8 @@ function openDetail(i, noHash) {
   }));
   focusMap(f);
   if (selMarker) selMarker.remove();
-  selMarker = new maplibregl.Marker({ element: pin('sel', `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`), anchor: 'bottom' })
+  hideSelectedPoint();
+  selMarker = new maplibregl.Marker({ element: pin('sel', `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`), anchor: 'center' })
     .setLngLat(f.p).addTo(map);
   loadHours(f);
 }
@@ -489,6 +501,7 @@ async function loadHours(f) {
 function closeDetail() {
   current = null;
   if (selMarker) { selMarker.remove(); selMarker = null; }
+  current = null; hideSelectedPoint();
   history.replaceState(null, '', location.pathname);
   setView(lastListView);
 }

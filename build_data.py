@@ -175,6 +175,107 @@ def fix_coords(out):
     return fixed, suspicious
 
 
+# ---- Привязка к точкам заведений OpenStreetMap ----------------------------
+# Адресные геокодеры ставят точку на ось улицы (иногда на другой стороне дороги).
+# В OSM у большинства заведений LA есть точка прямо на здании; если рядом (≤250 м)
+# нашлась точка с тем же названием — берём её координаты.
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"]
+BBOX = "33.70,-118.95,34.82,-117.65"
+OSM_Q = {
+    "food": 'nwr["name"]["amenity"~"^(restaurant|fast_food|cafe|bar|pub|ice_cream|food_court|biergarten|nightclub)$"](%s);',
+    "shop": 'nwr["name"]["shop"~"^(supermarket|convenience|bakery|deli|butcher|seafood|greengrocer|alcohol|beverages|'
+            'confectionery|pastry|coffee|tea|wholesale|department_store|variety_store|general|food|cheese|chocolate|'
+            'health_food|frozen_food|spices|nuts|wine|kiosk)$"](%s);',
+}
+STOP = {"THE", "INC", "LLC", "CORP", "CO", "LTD", "AND", "OF", "LA", "RESTAURANT", "RESTAURANTS", "CAFE", "STORE",
+        "STORES", "BAR", "GRILL", "KITCHEN", "FOOD", "FOODS", "MARKET", "DBA", "THE", "AT", "DE", "EL", "LOS", "LAS"}
+
+
+def osm_fetch(kind):
+    path = os.path.join(CACHE, f"osm_{kind}.tsv")
+    q = f'[out:csv(::type,::id,::lat,::lon,name,brand;true;"\\t")][timeout:300];{OSM_Q[kind] % BBOX}out center;'
+    for attempt in range(6):
+        ep = OVERPASS[attempt % len(OVERPASS)]
+        try:
+            req = urllib.request.Request(ep, data=urllib.parse.urlencode({"data": q}).encode(),
+                                         headers={"User-Agent": "vetted-la/1.0"})
+            with urllib.request.urlopen(req, timeout=420) as r:
+                text = r.read().decode("utf-8", "replace")
+            if text.startswith("@type") and text.count("\n") > 1000:
+                open(path, "w").write(text)
+                return text
+        except Exception:  # noqa
+            pass
+        time.sleep(20)
+    if os.path.exists(path):
+        print(f"  OSM {kind}: сервер недоступен, беру прошлую выгрузку")
+        return open(path).read()
+    print(f"  OSM {kind}: недоступен, пропускаю")
+    return ""
+
+
+def norm_tokens(name):
+    n = re.sub(r"#\s*\d+|\bNO\.?\s*\d+|\(.*?\)", " ", name.upper())
+    n = n.replace("&", " AND ").replace("'", "")
+    toks = [t for t in re.split(r"[^A-Z0-9]+", n) if t and not re.search(r"\d", t) and t not in STOP]
+    return toks
+
+
+def tok_sim(a, b):
+    if not a or not b:
+        return 0.0
+    hit = 0
+    for x in a:
+        if any(x == y or (len(x) >= 4 and len(y) >= 4 and (x.startswith(y) or y.startswith(x))) for y in b):
+            hit += 1
+    return hit / min(len(a), len(b)) if min(len(a), len(b)) > 1 or hit else 0.0
+
+
+def snap_osm(out):
+    pois = []
+    for kind in OSM_Q:
+        for line in osm_fetch(kind).splitlines()[1:]:
+            parts = line.split("\t")
+            if len(parts) < 5 or not parts[2]:
+                continue
+            lat, lon = float(parts[2]), float(parts[3])
+            toks = set(norm_tokens(parts[4])) | set(norm_tokens(parts[5] if len(parts) > 5 else ""))
+            pois.append((lat, lon, toks))
+    if not pois:
+        return 0
+    grid = {}
+    for k, (lat, lon, _) in enumerate(pois):
+        grid.setdefault((int(lat * 400), int(lon * 400)), []).append(k)   # ячейка ≈ 250 м
+    moved = 0
+    for f in out:
+        mine = norm_tokens(f[1])
+        if not mine:
+            continue
+        gy, gx = int(f[5] * 400), int(f[6] * 400)
+        best = None
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                for k in grid.get((gy + dy, gx + dx), ()):
+                    lat, lon, toks = pois[k]
+                    d = meters((f[5], f[6]), (lat, lon))
+                    if d > 250:
+                        continue
+                    sim = tok_sim(mine, toks)
+                    if min(len(mine), len(toks)) == 1:      # однословные названия — только точное совпадение
+                        sim = 1.0 if set(mine) == toks else 0.0
+                    if sim >= 0.67 and (best is None or (sim, -d) > (best[0], -best[1])):
+                        best = (sim, d, lat, lon)
+        if best and best[1] > 8:
+            f[5], f[6] = round(best[2], 6), round(best[3], 6)
+            f[-1] = 3      # флаг: точка взята из OSM
+            moved += 1
+        elif best:
+            f[-1] = 3
+    print(f"  OSM: точек {len(pois)}, уточнено по зданию {moved}")
+    return moved
+
+
 # ---- Категории нарушений -------------------------------------------------
 # (категория, ключевые слова в описании, русский перевод)
 ITEMS = [
@@ -316,6 +417,7 @@ def main():
                     f["type"], f["owner"], f["insp"]])
 
     fixed, suspicious = fix_coords(out)
+    osm_moved = snap_osm(out)
     days = [i[0] for f in facs.values() for i in f["insp"]]
     meta = {
         "built": datetime.datetime.now().isoformat(timespec="minutes"),
@@ -326,7 +428,7 @@ def main():
                      "modified": datetime.datetime.fromtimestamp(it["modified"] / 1000).date().isoformat()}
                     for it in (it_insp, it_viol, it_inv)],
         "count": len(out), "skippedNoGeo": no_geo, "skippedInactive": inactive,
-        "geoFixed": fixed, "geoSuspicious": suspicious,
+        "geoFixed": fixed, "geoSuspicious": suspicious, "osmSnapped": osm_moved,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as fh:
