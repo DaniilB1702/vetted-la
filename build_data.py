@@ -10,7 +10,7 @@
 Скрипт сам находит самые свежие версии наборов, поэтому его можно
 гонять по расписанию (cron / GitHub Actions) — данные будут обновляться.
 """
-import csv, io, json, os, re, sys, time, datetime, urllib.request, urllib.parse
+import csv, io, json, math, os, re, statistics, sys, time, datetime, urllib.request, urllib.parse, uuid
 
 ORG = "RmCCgQtiZLDCtblq"  # LA County
 ARC = "https://www.arcgis.com/sharing/rest"
@@ -78,6 +78,101 @@ def inventory(item):
             break
         offset += len(feats)
     return rows
+
+
+# ---- Проверка координат --------------------------------------------------
+# У ~5% записей округа координаты ошибочны (иногда на десятки км). Каждый адрес
+# перепроверяется пакетным геокодером Бюро переписи США (бесплатный, без ключа);
+# результаты кэшируются в .cache/geocode.json, поэтому повторные сборки быстрые.
+CENSUS = "https://geocoding.geo.census.gov/geocoder/locations/addressbatch"
+GEO_CACHE = os.path.join(CACHE, "geocode.json")
+
+
+def meters(a, b):
+    return math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 111000 * math.cos(math.radians(34)))
+
+
+def census_batch(rows):
+    """rows: [(key, street, city, zip)] → {key: (lat, lon, 'Exact'|'Non_Exact', matched_zip) | None}"""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    for i, (k, street, city, z) in enumerate(rows):
+        w.writerow([i, street, city, "CA", z])
+    boundary = uuid.uuid4().hex
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"benchmark\"\r\n\r\nPublic_AR_Current\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"addressFile\"; filename=\"a.csv\"\r\n"
+            f"Content-Type: text/csv\r\n\r\n").encode() + buf.getvalue().encode() + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(CENSUS, data=body, headers={
+        "Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "vetted-la/1.0"})
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=900) as r:
+                text = r.read().decode("utf-8", "replace")
+            break
+        except Exception as e:  # noqa
+            if attempt == 3:
+                print(f"  геокодер недоступен ({e}), оставляю координаты округа")
+                return {}
+            time.sleep(10 * (attempt + 1))
+    out = {}
+    for rec in csv.reader(io.StringIO(text)):
+        if not rec or not rec[0].isdigit():
+            continue
+        key = rows[int(rec[0])][0]
+        if len(rec) > 5 and rec[2] == "Match" and rec[5]:
+            lon, lat = map(float, rec[5].split(","))
+            mz = re.search(r"(\d{5})\s*$", rec[4])
+            out[key] = (round(lat, 6), round(lon, 6), rec[3], mz.group(1) if mz else "")
+        else:
+            out[key] = None
+    return out
+
+
+def geocode_all(addrs):
+    """addrs: set of (street, city, zip) → dict key → result; с кэшем."""
+    try:
+        cache = json.load(open(GEO_CACHE))
+    except Exception:  # noqa
+        cache = {}
+    keyf = lambda a: "|".join(a)
+    todo = [(keyf(a), *a) for a in addrs if keyf(a) not in cache]
+    print(f"  геокодирую {len(todo)} новых адресов (в кэше {len(cache)})…")
+    for i in range(0, len(todo), 5000):
+        cache.update(census_batch(todo[i:i + 5000]))
+        os.makedirs(CACHE, exist_ok=True)
+        json.dump(cache, open(GEO_CACHE, "w"))
+    return {k: cache.get(k) for k in map(keyf, addrs)}
+
+
+def fix_coords(out):
+    """Сверяет координаты округа с геокодером. Флаг в конце записи:
+    0 — координаты округа подтверждены, 1 — исправлены геокодером, 2 — не проверены и подозрительны."""
+    clean = lambda a: re.sub(r"\s*(#|STE\b|SUITE\b|UNIT\b|SPC\b|BLDG\b).*$", "", a, flags=re.I).strip()
+    addrs = {(clean(f[2]), f[3], f[4]) for f in out}
+    geo = geocode_all(addrs)
+    byzip = {}
+    for f in out:
+        byzip.setdefault(f[4], []).append((f[5], f[6]))
+    med = {z: (statistics.median(p[0] for p in v), statistics.median(p[1] for p in v)) for z, v in byzip.items()}
+    fixed = suspicious = 0
+    for f in out:
+        g = geo.get("|".join((clean(f[2]), f[3], f[4])))
+        cur = (f[5], f[6])
+        flag = 0
+        if g:
+            lat, lon, kind, mz = g
+            d = meters(cur, (lat, lon))
+            zip_ok = not mz or mz == f[4]
+            if (kind == "Exact" and d > 150) or (kind == "Non_Exact" and zip_ok and d > 1000):
+                f[5], f[6] = round(lat, 5), round(lon, 5)
+                flag = 1
+                fixed += 1
+        elif len(byzip[f[4]]) >= 5 and meters(cur, med[f[4]]) > 5000:
+            flag = 2
+            suspicious += 1
+        f.append(flag)
+    print(f"  координаты: исправлено {fixed}, не удалось проверить и подозрительны {suspicious}")
+    return fixed, suspicious
 
 
 # ---- Категории нарушений -------------------------------------------------
@@ -216,6 +311,7 @@ def main():
         out.append([fid, f["name"], f["addr"], f["city"], f["zip"], round(float(lat), 5), round(float(lng), 5),
                     f["type"], f["owner"], f["insp"]])
 
+    fixed, suspicious = fix_coords(out)
     days = [i[0] for f in facs.values() for i in f["insp"]]
     meta = {
         "built": datetime.datetime.now().isoformat(timespec="minutes"),
@@ -226,6 +322,7 @@ def main():
                      "modified": datetime.datetime.fromtimestamp(it["modified"] / 1000).date().isoformat()}
                     for it in (it_insp, it_viol, it_inv)],
         "count": len(out), "skippedNoGeo": no_geo, "skippedInactive": inactive,
+        "geoFixed": fixed, "geoSuspicious": suspicious,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as fh:

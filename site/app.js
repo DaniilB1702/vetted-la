@@ -62,6 +62,7 @@ async function load() {
   EPOCH = new Date(D.meta.epoch + 'T00:00:00Z');
   const now = new Date();
   today = Math.floor((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - EPOCH.getTime()) / 864e5);
+  spreadDupes();
   D.f.forEach((f, i) => { byId.set(f[0], i); f.kind = kindOf(D.types[f[7]]); f.hay = (f[1] + ' ' + f[2] + ' ' + f[3] + ' ' + f[4]).toUpperCase(); });
   const src = D.meta.sources[0];
   $('dataInfo').textContent = `${D.f.length.toLocaleString('ru-RU')} мест · проверки до ${new Date(D.meta.to).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}`;
@@ -103,12 +104,46 @@ function tintBasemap() {
 
 const bandExpr = v => ['step', v, BANDS[3].color, S.caution, BANDS[2].color, S.ok, BANDS[1].color, S.safe, BANDS[0].color];
 
+// Несколько лицензий по одному адресу (бар + кухня и т.п.) имеют одинаковые координаты:
+// раскладываем их по маленькому кругу, чтобы точки и цифры не накладывались.
+// Для маршрутов остаются настоящие координаты f[5], f[6]; f.p — позиция на карте.
+function spreadDupes() {
+  // Группируем точки ближе ~9 м друг к другу (сетка + соседние ячейки), затем раскладываем
+  // группу «подсолнухом» вокруг её центра — цифры больше не налезают друг на друга.
+  const CELL = 9, mLat = 110540, cells = new Map(), groups = [];
+  const key = (x, y) => x + ':' + y;
+  D.f.forEach((f, i) => {
+    const mLng = 111320 * Math.cos(f[5] * Math.PI / 180);
+    const x = f[6] * mLng / CELL, y = f[5] * mLat / CELL, cx = Math.floor(x), cy = Math.floor(y);
+    let g = null;
+    for (let dx = -1; dx <= 1 && !g; dx++) for (let dy = -1; dy <= 1 && !g; dy++) {
+      for (const gi of cells.get(key(cx + dx, cy + dy)) || []) {
+        const G = groups[gi];
+        if (Math.hypot(G.x - x, G.y - y) <= 1) { g = G; break; }
+      }
+    }
+    if (!g) { g = { x, y, ids: [] }; groups.push(g); (cells.get(key(cx, cy)) || cells.set(key(cx, cy), []).get(key(cx, cy))).push(groups.length - 1); }
+    g.ids.push(i);
+  });
+  for (const g of groups) {
+    const n = g.ids.length;
+    const lat0 = g.ids.reduce((a, i) => a + D.f[i][5], 0) / n, lng0 = g.ids.reduce((a, i) => a + D.f[i][6], 0) / n;
+    const mLng = 111320 * Math.cos(lat0 * Math.PI / 180);
+    g.ids.forEach((i, j) => {
+      const f = D.f[i];
+      if (n === 1) { f.p = [f[6], f[5]]; return; }
+      const r = 13 * Math.sqrt(j + 0.5), a = j * 2.39996 - Math.PI / 2;
+      f.p = [lng0 + r * Math.cos(a) / mLng, lat0 + r * Math.sin(a) / mLat];
+    });
+  }
+}
+
 function geojson() {
   const feats = [];
   for (let i = 0; i < D.f.length; i++) {
     if (!passes(i)) continue;
     const f = D.f[i], r = R[i];
-    feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [f[6], f[5]] },
+    feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: f.p },
       properties: { i, s: r.s ?? 0, c: bandOf(r.band).color } });
   }
   return { type: 'FeatureCollection', features: feats };
@@ -133,7 +168,7 @@ function addLayers() {
     'circle-stroke-color': '#fff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 2.5],
   } });
   map.addLayer({ id: 'pt-n', type: 'symbol', source: 'places', minzoom: 16, filter: ['!', ['has', 'point_count']], layout: {
-    'text-field': ['to-string', ['get', 's']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true,
+    'text-field': ['to-string', ['get', 's']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': false, 'text-padding': 1,
   }, paint: { 'text-color': '#fff' } });
 
   map.on('click', 'cl', async e => {
@@ -177,7 +212,7 @@ function drawFavs() {
     const f = D.f[i], r = R[i];
     const el = pin('favpin', `<div style="--c:${bandOf(r.band).color}"><span>${r.s ?? '—'}</span><em>★</em><b>${esc(title(f[1]))}</b></div>`);
     el.addEventListener('click', ev => { ev.stopPropagation(); openDetail(i); });
-    favMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-14, 0] }).setLngLat([f[6], f[5]]).addTo(map));
+    favMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-14, 0] }).setLngLat(f.p).addTo(map));
   }
   $('favCount').textContent = favs.size ? favs.size : '';
 }
@@ -316,7 +351,7 @@ function mapPadding() {
   return { left: $('side').offsetWidth + 24, top: 40, bottom: 40, right: 60 };
 }
 function focusMap(f) {
-  map.easeTo({ center: [f[6], f[5]], zoom: Math.max(map.getZoom(), 16.5), padding: mapPadding(), duration: 700 });
+  map.easeTo({ center: f.p, zoom: Math.max(map.getZoom(), 16.5), padding: mapPadding(), duration: 700 });
 }
 
 function openDetail(i, noHash) {
@@ -369,7 +404,7 @@ function openDetail(i, noHash) {
   focusMap(f);
   if (selMarker) selMarker.remove();
   selMarker = new maplibregl.Marker({ element: pin('sel', `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`), anchor: 'bottom' })
-    .setLngLat([f[6], f[5]]).addTo(map);
+    .setLngLat(f.p).addTo(map);
   loadHours(f);
 }
 

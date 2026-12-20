@@ -24,6 +24,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Кэш геокодера
+        uses: actions/cache@v4
+        with:
+          path: .cache/geocode.json
+          key: geocode-${{ github.run_id }}
+          restore-keys: geocode-
       - name: Собрать данные LA County
         run: python3 build_data.py
       - uses: actions/configure-pages@v5
