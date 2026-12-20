@@ -176,13 +176,14 @@ function addLayers() {
     const z = await map.getSource('places').getClusterExpansionZoom(ft.properties.cluster_id);
     map.easeTo({ center: ft.geometry.coordinates, zoom: z + 0.3, padding: mapPadding() });
   });
-  map.on('click', 'pt', e => openDetail(e.features[0].properties.i));
   const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'tip' });
+  map.on('click', 'pt', e => { pop.remove(); openDetail(e.features[0].properties.i); });
   for (const id of ['cl', 'pt']) {
     map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; pop.remove(); });
   }
   map.on('mousemove', 'pt', e => {
+    if (matchMedia('(hover: none)').matches) return;
     const p = e.features[0].properties, f = D.f[p.i];
     pop.setLngLat(e.features[0].geometry.coordinates).setHTML(`<b>${esc(title(f[1]))}</b><span style="color:${p.c}">${p.s}</span>`).addTo(map);
   });
@@ -323,15 +324,24 @@ function catBars(f) {
     <div><i style="width:${Math.max(4, a.w / max * 100)}%;background:${CATS[c]?.color}"></i></div></div>`).join('')}</div>`;
 }
 
+const SEV = p => p >= 11 ? 'критическое' : p >= 3 ? 'серьёзное' : p === 2 ? 'умеренное' : 'незначительное';
+const ptsWord = n => n % 10 === 1 && n % 100 !== 11 ? 'балл' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'балла' : 'баллов';
+const fmtW = w => (w % 1 ? w.toFixed(1).replace('.', ',') : String(w));
+
 function inspHtml(ins, k) {
   const s = inspScore(S, D.codes, ins);
-  const vs = ins[4].map(v => ({ c: D.codes[v >> 4], p: v & 15 }))
-    .sort((a, b) => (b.c[2] === 'closure') - (a.c[2] === 'closure') || b.p - a.p);
+  const vs = ins[4].map(v => { const c = D.codes[v >> 4], p = v & 15; return { c, p, w: Math.round(Scoring.vioWeight(S, c[2], p) * 10) / 10 }; })
+    .sort((a, b) => b.w - a.w);
+  const cnt = vs.filter(v => v.w > 0).length;
   return `<details class="insp" ${k < 2 ? 'open' : ''}>
     <summary><b>${fmtDate(ins[0])}</b><span class="sc" style="background:${bandOf(bandK(s)).color}">${s}</span>
-      <small>${ins[3] ? 'По запросу владельца' : 'Плановая'} · округ ${ins[1] ?? '—'} ${esc(ins[2])} · ${vs.length ? vs.length + ' нар.' : 'без нарушений'}</small></summary>
-    ${vs.length ? `<ul class="vio">${vs.map(({ c, p }) => `<li><span class="pts p${Math.min(p, 11)}" title="Баллы округа">${c[2] === 'closure' ? '⛔' : c[2] === 'impound' ? '!' : '−' + p}</span>
-      <div><b>${esc(c[3] || CATS[c[2]]?.ru)}</b><small>${esc(CATS[c[2]]?.ru || '')} · ${esc(c[0])} · ${esc(c[1].toLowerCase())}</small></div></li>`).join('')}</ul>` : ''}
+      <small>${ins[3] ? 'По запросу владельца' : 'Плановая'} · округ поставил ${ins[1] ?? '—'} ${esc(ins[2])} · ${cnt ? cnt + ' нар.' : 'без нарушений'}</small></summary>
+    ${vs.length ? `<ul class="vio">${vs.map(({ c, p, w }) => {
+      const cls = c[2] === 'closure' || c[2] === 'impound' || w >= 15 ? 'p11' : w >= 6 ? 'p3' : w >= 3 ? 'p2' : 'p1';
+      const county = c[2] === 'closure' ? 'закрытие' : c[2] === 'impound' ? 'изъятие' : p ? `−${p} ${ptsWord(p)}, ${SEV(p)}` : 'без баллов';
+      return `<li><span class="pts ${cls}">${w ? '−' + fmtW(w) : '0'}</span>
+      <div><b>${esc(c[3] || CATS[c[2]]?.ru)}</b><small>${esc(CATS[c[2]]?.ru || '')} · округ: ${county} · пункт ${esc(c[0])}</small></div></li>`;
+    }).join('')}</ul>` : ''}
   </details>`;
 }
 
@@ -392,6 +402,7 @@ function openDetail(i, noHash) {
     <h4 class="sect">На что жаловались инспекторы</h4>
     ${catBars(f)}
     <h4 class="sect">История проверок</h4>
+    <p class="how">Каждая проверка начинается со 100. За каждое найденное нарушение отнимаются баллы — число слева. Оно рассчитано по вашим настройкам строгости, поэтому обычно больше, чем снимал округ (его баллы — в серой строке). Справа — итог проверки.</p>
     ${f[9].map(inspHtml).join('')}
     <p class="src">Источник: LA County Public Health, Environmental Health. ID ${esc(f[0])}. Pasadena, Long Beach и Vernon проверяют собственные департаменты, их здесь нет.</p>`;
   $('back').onclick = closeDetail;
