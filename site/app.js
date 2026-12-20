@@ -10,6 +10,7 @@ const LS = {
 let D, today, EPOCH;
 let S = LS.get('cleanla.settings', null) || { ...clone(PRESETS.strict), preset: 'strict' };
 const favs = new Set(LS.get('cleanla.favs', []));
+const F = { mode: 'simple', minOn: false, min: 93, hideBand: 0, hideVermin: false, hideStale: false, ...LS.get('cleanla.filters', {}) };
 let R = [];               // результаты скоринга по индексу заведения
 let byId = new Map();
 let me = null;            // [lat,lng]
@@ -72,51 +73,127 @@ function rescore() {
   R = D.f.map(f => score(S, D.codes, f, today));
 }
 
-// ---------- Карта ----------
-const map = L.map('map', { zoomControl: false, preferCanvas: true, attributionControl: false }).setView([34.05, -118.30], 12);
-L.control.zoom({ position: 'topright' }).addTo(map);
-L.control.attribution({ position: 'bottomright', prefix: false }).addTo(map);
-// Одна подложка; приглушённый «эппловский» вид и тёмная тема делаются CSS-фильтром (.tiles)
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom: 19, className: 'tiles',
-  attribution: '© Esri, HERE, Garmin, OpenStreetMap · LA County Public Health',
-}).addTo(map);
-const renderer = L.canvas({ padding: 0.5 });
-let cluster = null;
-const favLayer = L.layerGroup().addTo(map);
-let meMarker = null, selMarker = null;
-let markers = [];
+// ---------- Карта (MapLibre + векторные карты OpenFreeMap) ----------
+const darkMQ = matchMedia('(prefers-color-scheme: dark)');
+const styleUrl = () => `https://tiles.openfreemap.org/styles/${darkMQ.matches ? 'dark' : 'positron'}`;
+const map = new maplibregl.Map({
+  container: 'map', style: styleUrl(), center: [-118.30, 34.05], zoom: 11.5,
+  attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 19,
+});
+map.touchZoomRotate.disableRotation();
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+map.addControl(new maplibregl.AttributionControl({ compact: false,
+  customAttribution: 'Данные: LA County Public Health' }), 'bottom-right');
+const mapReady = new Promise(r => map.once('load', r));
+let meMarker = null, selMarker = null, favMarkers = [];
 
-function clusterIcon(c) {
-  const ch = c.getAllChildMarkers();
-  let sum = 0, n = 0, bad = 0;
-  for (const m of ch) { const r = R[m.options.idx]; if (r.s != null) { sum += r.s; n++; if (r.band === 4) bad++; } }
-  const avg = n ? sum / n : 0;
-  const k = avg >= S.safe ? 1 : avg >= S.ok ? 2 : avg >= S.caution ? 3 : 4;
-  const size = ch.length < 10 ? 34 : ch.length < 100 ? 40 : ch.length < 1000 ? 48 : 56;
-  return L.divIcon({
-    html: `<div style="background:${bandOf(k).color}">${ch.length}${bad ? `<i>${bad}</i>` : ''}</div>`,
-    className: 'cl', iconSize: [size, size],
+// Подкрашиваем positron под Apple Карты: голубая вода, мягкая зелень парков
+function tintBasemap() {
+  const set = (id, prop, v) => { if (map.getLayer(id)) try { map.setPaintProperty(id, prop, v); } catch {} };
+  if (!darkMQ.matches) {
+    set('background', 'background-color', '#f5f4f0');
+    set('water', 'fill-color', '#b9d8f2');
+    set('park', 'fill-color', '#d9ecd0');
+    set('landcover_wood', 'fill-color', '#d6e8cd');
+    set('building', 'fill-color', '#ecebe6');
+    set('highway_motorway_inner', 'line-color', '#ffe6a3');
+    set('highway_motorway_bridge_inner', 'line-color', '#ffe6a3');
+  }
+}
+
+const bandExpr = v => ['step', v, BANDS[3].color, S.caution, BANDS[2].color, S.ok, BANDS[1].color, S.safe, BANDS[0].color];
+
+function geojson() {
+  const feats = [];
+  for (let i = 0; i < D.f.length; i++) {
+    if (!passes(i)) continue;
+    const f = D.f[i], r = R[i];
+    feats.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [f[6], f[5]] },
+      properties: { i, s: r.s ?? 0, c: bandOf(r.band).color } });
+  }
+  return { type: 'FeatureCollection', features: feats };
+}
+
+function addLayers() {
+  if (map.getSource('places')) return;
+  map.addSource('places', { type: 'geojson', data: geojson(), cluster: true, clusterMaxZoom: 14, clusterRadius: 46,
+    clusterProperties: { sum: ['+', ['get', 's']] } });
+  const avg = ['/', ['get', 'sum'], ['get', 'point_count']];
+  map.addLayer({ id: 'cl', type: 'circle', source: 'places', filter: ['has', 'point_count'], paint: {
+    'circle-color': bandExpr(avg),
+    'circle-radius': ['step', ['get', 'point_count'], 15, 10, 18, 50, 22, 200, 27, 1000, 32],
+    'circle-stroke-color': '#fff', 'circle-stroke-width': 2.5, 'circle-opacity': .95,
+  } });
+  map.addLayer({ id: 'cl-n', type: 'symbol', source: 'places', filter: ['has', 'point_count'], layout: {
+    'text-field': ['get', 'point_count_abbreviated'], 'text-font': ['Noto Sans Bold'], 'text-size': 12.5, 'text-allow-overlap': true,
+  }, paint: { 'text-color': '#fff' } });
+  map.addLayer({ id: 'pt', type: 'circle', source: 'places', filter: ['!', ['has', 'point_count']], paint: {
+    'circle-color': ['get', 'c'],
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 5, 15, 8, 16, 13, 18, 15],
+    'circle-stroke-color': '#fff', 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 1.5, 16, 2.5],
+  } });
+  map.addLayer({ id: 'pt-n', type: 'symbol', source: 'places', minzoom: 16, filter: ['!', ['has', 'point_count']], layout: {
+    'text-field': ['to-string', ['get', 's']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': true,
+  }, paint: { 'text-color': '#fff' } });
+
+  map.on('click', 'cl', async e => {
+    const ft = e.features[0];
+    const z = await map.getSource('places').getClusterExpansionZoom(ft.properties.cluster_id);
+    map.easeTo({ center: ft.geometry.coordinates, zoom: z + 0.3, padding: mapPadding() });
+  });
+  map.on('click', 'pt', e => openDetail(e.features[0].properties.i));
+  const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'tip' });
+  for (const id of ['cl', 'pt']) {
+    map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
+    map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; pop.remove(); });
+  }
+  map.on('mousemove', 'pt', e => {
+    const p = e.features[0].properties, f = D.f[p.i];
+    pop.setLngLat(e.features[0].geometry.coordinates).setHTML(`<b>${esc(title(f[1]))}</b><span style="color:${p.c}">${p.s}</span>`).addTo(map);
   });
 }
 
-function buildMarkers() {
-  if (cluster) map.removeLayer(cluster);
-  cluster = L.markerClusterGroup({ chunkedLoading: true, disableClusteringAtZoom: 17, maxClusterRadius: 55,
-    spiderfyOnMaxZoom: false, showCoverageOnHover: false, iconCreateFunction: clusterIcon });
-  markers = D.f.map((f, i) => {
-    const m = L.circleMarker([f[5], f[6]], { renderer, radius: 7, weight: 2, color: '#fff', fillOpacity: 0.95,
-      fillColor: bandOf(R[i].band).color, idx: i });
-    m.on('click', () => openDetail(i));
-    m.bindTooltip(() => `${esc(title(f[1]))} · ${R[i].s ?? '—'}`, { direction: 'top', offset: [0, -6] });
-    return m;
+function refreshMap() {
+  mapReady.then(() => {
+    addLayers();
+    map.getSource('places').setData(geojson());
+    map.setPaintProperty('cl', 'circle-color', bandExpr(['/', ['get', 'sum'], ['get', 'point_count']]));
   });
-  map.addLayer(cluster);
-  refreshMap();
+  drawFavs();
+}
+const buildMarkers = refreshMap;
+
+// При смене темы системы меняем стиль карты
+darkMQ.addEventListener('change', () => { map.setStyle(styleUrl()); map.once('styledata', () => map.once('idle', () => { tintBasemap(); addLayers(); refreshMap(); })); });
+map.on('load', () => {
+  tintBasemap();
+});
+function pin(cls, html) { const el = document.createElement('div'); el.className = cls; el.innerHTML = html; return el; }
+
+function drawFavs() {
+  favMarkers.forEach(m => m.remove()); favMarkers = [];
+  for (const id of favs) {
+    const i = byId.get(id); if (i == null) continue;
+    const f = D.f[i], r = R[i];
+    const el = pin('favpin', `<div style="--c:${bandOf(r.band).color}"><span>${r.s ?? '—'}</span><em>★</em><b>${esc(title(f[1]))}</b></div>`);
+    el.addEventListener('click', ev => { ev.stopPropagation(); openDetail(i); });
+    favMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-14, 0] }).setLngLat([f[6], f[5]]).addTo(map));
+  }
+  $('favCount').textContent = favs.size ? favs.size : '';
 }
 
-function passes(i) {
+function passesF(i) {
+  const f = D.f[i], r = R[i], last = f[9][0];
+  if (F.minOn && (last[1] ?? 0) < F.min) return false;
+  if (F.hideBand && r.band >= F.hideBand) return false;
+  if (F.hideVermin && last[4].some(v => D.codes[v >> 4][2] === 'vermin')) return false;
+  if (F.hideStale && r.stale) return false;
+  return true;
+}
+
+function passes(i, skipF) {
   const f = D.f[i], r = R[i];
+  if (!skipF && !passesF(i)) return false;
   const type = $('fType').value;
   if (type !== 'all' && f.kind !== type) return false;
   if (band === 1 && r.band !== 1) return false;
@@ -125,30 +202,6 @@ function passes(i) {
   const q = $('q').value.trim().toUpperCase();
   if (q && !q.split(/\s+/).every(t => f.hay.includes(t))) return false;
   return true;
-}
-
-function refreshMap() {
-  cluster.clearLayers();
-  const keep = [];
-  for (let i = 0; i < markers.length; i++) {
-    if (passes(i)) { markers[i].setStyle({ fillColor: bandOf(R[i].band).color }); keep.push(markers[i]); }
-  }
-  cluster.addLayers(keep);
-  drawFavs();
-}
-
-function drawFavs() {
-  favLayer.clearLayers();
-  for (const id of favs) {
-    const i = byId.get(id); if (i == null) continue;
-    const f = D.f[i], r = R[i];
-    L.marker([f[5], f[6]], { zIndexOffset: 1000, icon: L.divIcon({ className: 'favpin',
-      html: `<div style="--c:${bandOf(r.band).color}"><span>${r.s ?? '—'}</span><em>★</em></div>`, iconSize: [56, 28], iconAnchor: [28, 14] }) })
-      .on('click', () => openDetail(i))
-      .bindTooltip(esc(title(f[1])), { direction: 'top', offset: [0, -14] })
-      .addTo(favLayer);
-  }
-  $('favCount').textContent = favs.size ? favs.size : '';
 }
 
 // ---------- Список ----------
@@ -164,11 +217,12 @@ function item(i) {
 }
 
 function renderList() {
-  const bounds = $('fBounds').checked ? map.getBounds().pad(0.05) : null;
-  let idx = [];
+  const bounds = $('fBounds').checked ? map.getBounds() : null;
+  let idx = [], hidden = 0;
   for (let i = 0; i < D.f.length; i++) {
-    if (!passes(i)) continue;
-    if (bounds && !bounds.contains([D.f[i][5], D.f[i][6]])) continue;
+    if (!passes(i, true)) continue;
+    if (bounds && !bounds.contains([D.f[i][6], D.f[i][5]])) continue;
+    if (!passesF(i)) { hidden++; continue; }
     idx.push(i);
   }
   const sort = $('fSort').value;
@@ -184,9 +238,10 @@ function renderList() {
   const counts = [0, 0, 0, 0, 0];
   idx.forEach(i => counts[R[i].band]++);
   $('count').innerHTML = `<b>${idx.length.toLocaleString('ru-RU')}</b> мест` +
-    BANDS.map(b => `<span><i style="background:${b.color}"></i>${counts[b.k]}</span>`).join('');
+    BANDS.map(b => `<span><i style="background:${b.color}"></i>${counts[b.k]}</span>`).join('') +
+    (hidden ? `<button class="hidden-n" data-goto="settings">скрыто ${hidden.toLocaleString('ru-RU')}</button>` : '');
   $('list').innerHTML = idx.slice(0, listLimit).map(item).join('') ||
-    `<li class="empty">Ничего не найдено. ${bounds ? 'Попробуйте снять «Только видимые на карте» или отдалить карту.' : ''}</li>`;
+    `<li class="empty">Ничего не найдено. ${bounds ? 'Отдалите карту или выключите «Только в области карты».' : ''}</li>`;
   $('more').hidden = idx.length <= listLimit;
 }
 
@@ -256,15 +311,12 @@ function ring(s, color) {
 
 const isPhone = () => matchMedia('(max-width:760px)').matches;
 
+function mapPadding() {
+  if (isPhone()) return { top: 60, bottom: document.body.dataset.snap === 'peek' ? 160 : innerHeight * 0.52, left: 20, right: 20 };
+  return { left: $('side').offsetWidth + 24, top: 40, bottom: 40, right: 60 };
+}
 function focusMap(f) {
-  const z = Math.max(map.getZoom(), 17);
-  map.setView([f[5], f[6]], z, { animate: false });
-  if (isPhone()) {
-    const sheetTop = document.body.dataset.snap === 'peek' ? innerHeight - 150 : innerHeight * 0.48;
-    map.panBy([0, (innerHeight - sheetTop) / 2], { animate: false });
-  } else {
-    map.panBy([-(($('side').offsetWidth + 12) / 2), 0], { animate: false });
-  }
+  map.easeTo({ center: [f[6], f[5]], zoom: Math.max(map.getZoom(), 16.5), padding: mapPadding(), duration: 700 });
 }
 
 function openDetail(i, noHash) {
@@ -316,8 +368,8 @@ function openDetail(i, noHash) {
   }));
   focusMap(f);
   if (selMarker) selMarker.remove();
-  selMarker = L.marker([f[5], f[6]], { zIndexOffset: 2000, interactive: false, icon: L.divIcon({ className: 'sel',
-    html: `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`, iconSize: [44, 50], iconAnchor: [22, 52] }) }).addTo(map);
+  selMarker = new maplibregl.Marker({ element: pin('sel', `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`), anchor: 'bottom' })
+    .setLngLat([f[6], f[5]]).addTo(map);
   loadHours(f);
 }
 
@@ -385,34 +437,90 @@ const FIELDS = [
 const getP = p => p.split('.').reduce((o, k) => o[k], S);
 const setP = (p, v) => { const ks = p.split('.'); ks.slice(0, -1).reduce((o, k) => o[k], S)[ks.at(-1)] = v; };
 
+const PRESET_DESC = {
+  standard: 'Почти как официальная оценка A/B/C: считается только последняя проверка.',
+  strict: 'Серьёзные нарушения, вредители и повторяющиеся проблемы сильно снижают индекс.',
+  paranoid: 'Максимум строгости: учитываются 4 проверки, любой критичный эпизод заметен.',
+};
+const sw = (id, on, label, sub = '') => `<label class="toggle"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>
+  <input type="checkbox" data-f="${id}" ${on ? 'checked' : ''}><i></i></label>`;
+
+function hiddenCount() {
+  let hidden = 0, total = 0;
+  for (let i = 0; i < D.f.length; i++) { if (!passes(i, true)) continue; total++; if (!passesF(i)) hidden++; }
+  return [hidden, total];
+}
+
 function renderSettings() {
-  $('presets').innerHTML = Object.entries(PRESETS).map(([k, p]) => `<button data-p="${k}" class="${S.preset === k ? 'on' : ''}">${p.ru}</button>`).join('') +
-    (S.preset === 'custom' ? '<button class="on" disabled>Свои</button>' : '');
-  $('settingsForm').innerHTML = FIELDS.map(([h, fs]) => `<fieldset><legend>${h}</legend><div class="fs">${fs.map(([p, l, mn, mx, st]) => `
-    <label class="sl"><span>${l}</span><output>${getP(p)}</output><input type="range" id="s-${p}" data-p="${p}" min="${mn}" max="${mx}" step="${st}" value="${getP(p)}"></label>`).join('')}
-    ${h.startsWith('Повторы') ? `<label class="sl"><span>Вредители: где искать</span><select id="s-verminScope" data-p="verminScope">
-      <option value="last" ${S.verminScope === 'last' ? 'selected' : ''}>только в последней проверке</option>
-      <option value="any" ${S.verminScope === 'any' ? 'selected' : ''}>в любой учтённой</option></select></label>` : ''}
-  </div></fieldset>`).join('');
+  const [hid, tot] = hiddenCount();
+  const scoring = F.mode === 'simple'
+    ? `<div class="presetcards">${Object.entries(PRESETS).map(([k, p]) => `<button data-preset="${k}" class="pc ${S.preset === k ? 'on' : ''}">
+        <span class="radio"></span><span><b>${p.ru}</b><small>${PRESET_DESC[k]}</small></span></button>`).join('')}
+        ${S.preset === 'custom' ? `<button class="pc on" data-mode="advanced"><span class="radio"></span><span><b>Свои настройки</b><small>Настроены в расширенном режиме. Нажмите, чтобы изменить.</small></span></button>` : ''}</div>`
+    : `<div class="seg" id="presets">${Object.entries(PRESETS).map(([k, p]) => `<button data-preset="${k}" class="${S.preset === k ? 'on' : ''}">${p.ru}</button>`).join('')}
+        ${S.preset === 'custom' ? '<button class="on" disabled>Свои</button>' : ''}</div>
+      ${FIELDS.map(([h, fs]) => `<fieldset><legend>${h}</legend><div class="fs">${fs.map(([p, l, mn, mx, st]) => `
+        <label class="sl"><span>${l}</span><output>${getP(p)}</output><input type="range" data-p="${p}" min="${mn}" max="${mx}" step="${st}" value="${getP(p)}"></label>`).join('')}
+        ${h.startsWith('Повторы') ? `<label class="sl"><span>Вредители: где искать</span><select data-p="verminScope">
+          <option value="last" ${S.verminScope === 'last' ? 'selected' : ''}>только в последней проверке</option>
+          <option value="any" ${S.verminScope === 'any' ? 'selected' : ''}>в любой учтённой</option></select></label>` : ''}
+      </div></fieldset>`).join('')}
+      <details class="group method"><summary>Как считается индекс</summary><ol>
+        <li>Берутся последние <i>N</i> проверок за 3 года. Для каждой: 100 минус сумма штрафов.</li>
+        <li>Штраф = вес по тяжести (баллы округа: 1 — мелкое, 2 — критичное, 4 — серьёзное, 11 — угроза здоровью; приостановка и изъятие отдельно) × множитель категории.</li>
+        <li>Проверки усредняются с затуханием: последняя важнее старых.</li>
+        <li>Если критичная проблема повторяется в нескольких проверках, добавляется штраф.</li>
+        <li>Потолки: вредители, закрытия, серьёзные нарушения или оценка B/C ограничивают максимум.</li>
+        <li>Если место давно не проверяли, это небольшой штраф.</li></ol></details>`;
+  $('settingsBody').innerHTML = `
+    <div class="seg" id="mode"><button data-mode="simple" class="${F.mode === 'simple' ? 'on' : ''}">Простой</button>
+      <button data-mode="advanced" class="${F.mode === 'advanced' ? 'on' : ''}">Расширенный</button></div>
+    <h4 class="sect">Как оценивать</h4>
+    ${scoring}
+    <h4 class="sect">Не показывать на карте и в списке</h4>
+    <div class="group form">
+      ${sw('minOn', F.minOn, 'Низкий балл санэпидемстанции', 'По последней проверке округа')}
+      ${F.minOn ? `<label class="sl inset"><span>Скрывать, если балл ниже</span><output>${F.min}</output>
+        <input type="range" data-f="min" min="70" max="100" step="1" value="${F.min}">
+        <small class="scale"><span>70 · C</span><span>80 · B</span><span>90 · A</span><span>100</span></small></label>` : ''}
+      <div class="frow"><span>По индексу Vetted</span>
+        <div class="seg small" data-fseg="hideBand">
+          <button data-v="0" class="${F.hideBand === 0 ? 'on' : ''}">Всё видно</button>
+          <button data-v="4" class="${F.hideBand === 4 ? 'on' : ''}">Без «Избегать»</button>
+          <button data-v="3" class="${F.hideBand === 3 ? 'on' : ''}">Только хорошие</button></div></div>
+      ${sw('hideVermin', F.hideVermin, 'Вредители в последней проверке', 'Грызуны, насекомые, птицы')}
+      ${sw('hideStale', F.hideStale, 'Давно не проверяли', `Последняя проверка старше ${S.staleMonths} мес.`)}
+    </div>
+    <p class="hint center">${hid ? `Скрыто <b>${hid.toLocaleString('ru-RU')}</b> из ${tot.toLocaleString('ru-RU')} мест.` : 'Сейчас ничего не скрыто.'}</p>`;
 }
 
 let rescoreT;
-function settingsChanged() {
-  LS.set('cleanla.settings', S);
+function settingsChanged(rerender) {
+  LS.set('cleanla.settings', S); LS.set('cleanla.filters', F);
   clearTimeout(rescoreT);
-  rescoreT = setTimeout(() => { rescore(); refreshMap(); renderList(); }, 250);
+  rescoreT = setTimeout(() => { rescore(); refreshMap(); renderList(); if (rerender && view === 'settings') renderSettings(); }, 200);
 }
 
-$('presets').addEventListener('click', e => {
-  const k = e.target.dataset.p; if (!k) return;
-  S = { ...clone(PRESETS[k]), preset: k };
-  renderSettings(); settingsChanged();
+$('settingsBody').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.mode) { F.mode = b.dataset.mode; LS.set('cleanla.filters', F); renderSettings(); return; }
+  if (b.dataset.preset) { S = { ...clone(PRESETS[b.dataset.preset]), preset: b.dataset.preset }; renderSettings(); settingsChanged(true); return; }
+  const seg = b.closest('[data-fseg]');
+  if (seg) { F[seg.dataset.fseg] = +b.dataset.v; renderSettings(); settingsChanged(true); }
 });
-$('settingsForm').addEventListener('input', e => {
-  const p = e.target.dataset.p; if (!p) return;
-  setP(p, e.target.type === 'range' ? +e.target.value : e.target.value);
-  const out = e.target.parentElement.querySelector('output'); if (out) out.textContent = e.target.value;
-  if (S.preset !== 'custom') { S.preset = 'custom'; $('presets').querySelectorAll('button').forEach(b => b.classList.remove('on')); }
+$('settingsBody').addEventListener('input', e => {
+  const t = e.target, out = t.parentElement.querySelector('output');
+  if (t.dataset.f) {
+    F[t.dataset.f] = t.type === 'checkbox' ? t.checked : +t.value;
+    if (out) out.textContent = t.value;
+    if (t.type === 'checkbox') renderSettings();
+    settingsChanged(t.type !== 'checkbox');
+    return;
+  }
+  const p = t.dataset.p; if (!p) return;
+  setP(p, t.type === 'range' ? +t.value : t.value);
+  if (out) out.textContent = t.value;
+  if (S.preset !== 'custom') { S.preset = 'custom'; document.querySelectorAll('#presets button').forEach(x => x.classList.remove('on')); }
   settingsChanged();
 });
 
@@ -471,6 +579,8 @@ function setSnap(s) { document.body.dataset.snap = s; }
 }
 
 document.addEventListener('click', e => {
+  const g = e.target.closest('[data-goto]');
+  if (g) { setView(g.dataset.goto); $('views').scrollTop = 0; return; }
   const fb = e.target.closest('[data-fav]');
   if (fb) { e.stopPropagation(); toggleFav(fb.dataset.fav); return; }
   const li = e.target.closest('li[data-i]');
@@ -482,8 +592,9 @@ function locate() {
   navigator.geolocation.getCurrentPosition(p => {
     me = [p.coords.latitude, p.coords.longitude];
     if (meMarker) meMarker.remove();
-    meMarker = L.circleMarker(me, { radius: 8, color: '#fff', weight: 3, fillColor: '#1e88e5', fillOpacity: 1 }).addTo(map);
-    map.setView(me, 15); if (isPhone()) setSnap('half');
+    meMarker = new maplibregl.Marker({ element: pin('me', '<i></i>') }).setLngLat([me[1], me[0]]).addTo(map);
+    if (isPhone()) setSnap('half');
+    map.easeTo({ center: [me[1], me[0]], zoom: 15, padding: mapPadding() });
     renderList();
   }, () => { $('count').insertAdjacentHTML('afterbegin', '<span class="warn">Нет доступа к геолокации. </span>'); }, { enableHighAccuracy: true, timeout: 10000 });
 }

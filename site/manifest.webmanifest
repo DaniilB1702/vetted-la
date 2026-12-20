@@ -1,6 +1,6 @@
 {
-  "name": "Spotless — санитарный рейтинг LA",
-  "short_name": "Spotless",
+  "name": "Vetted — санитарный рейтинг LA",
+  "short_name": "Vetted",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#f2f2f7",

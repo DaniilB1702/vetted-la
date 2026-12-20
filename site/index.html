@@ -8,18 +8,17 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Spotless">
-<meta name="description" content="Spotless — строгий санитарный рейтинг ресторанов Лос-Анджелеса на карте.">
-<title>Spotless — санитарный рейтинг LA</title>
+<meta name="apple-mobile-web-app-title" content="Vetted">
+<meta name="description" content="Vetted — строгий санитарный рейтинг ресторанов Лос-Анджелеса на карте.">
+<title>Vetted — санитарный рейтинг LA</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.css">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body data-snap="half">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -42,8 +41,8 @@
   <div class="grab" id="grab"><i></i></div>
   <div class="head" id="head">
     <div class="brand">
-      <img src="icon.svg" alt="" width="36" height="36">
-      <div><b>Spotless</b><small id="dataInfo">Загружаю санитарную базу…</small></div>
+      <img src="icon.svg" alt="" width="34" height="34">
+      <div><b>Vetted</b><small id="dataInfo">Загружаю санитарную базу…</small></div>
     </div>
     <nav class="seg" id="tabs">
       <button data-view="list" class="on">Места</button>
@@ -91,32 +90,19 @@
 
     <section id="v-settings" class="view">
       <h2 class="large">Строгость</h2>
-      <p class="hint">Округ ставит «A» за 90+ баллов, даже если нашли 9 нарушений. Spotless считает свой индекс от 0 до 100: серьёзные нарушения, повторы и вредители весят намного больше.</p>
-      <div class="seg" id="presets"></div>
-      <div id="settingsForm"></div>
-      <details class="group method">
-        <summary>Как считается индекс</summary>
-        <ol>
-          <li>Берутся последние <i>N</i> проверок за 3 года. Для каждой: 100 минус сумма штрафов за нарушения.</li>
-          <li>Штраф = вес по тяжести (в баллах округа: 1 — мелкое, 2 — критичное, 4 — серьёзное, 11 — угроза здоровью, а также приостановка и изъятие) × множитель категории.</li>
-          <li>Проверки усредняются с затуханием: последняя важнее старых.</li>
-          <li>Если одна и та же критичная проблема повторяется в нескольких проверках, добавляется штраф.</li>
-          <li>Потолки: вредители, закрытия, серьёзные нарушения или оценка B/C ограничивают максимум.</li>
-          <li>Если место давно не проверяли, это небольшой штраф и пометка.</li>
-        </ol>
-      </details>
+      <p class="hint">Округ ставит «A» за 90+ баллов, даже если нашли 9 нарушений. Vetted считает свой индекс от 0 до 100: серьёзные нарушения, повторы и вредители весят намного больше.</p>
+      <div id="settingsBody"></div>
     </section>
 
     <section id="v-detail" class="view"></section>
   </div>
 </aside>
 
-<div id="loading"><div class="box"><img src="icon.svg" alt="" width="56" height="56"><b>Spotless</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
+<div id="loading"><div class="box"><img src="icon.svg" alt="" width="64" height="64"><b>Vetted</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
-<script src="scoring.js"></script>
-<script src="hours.js"></script>
-<script src="app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.js"></script>
+<script src="scoring.js?v=3"></script>
+<script src="hours.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
