@@ -193,8 +193,9 @@ STOP = {"THE", "INC", "LLC", "CORP", "CO", "LTD", "AND", "OF", "LA", "RESTAURANT
 
 
 def osm_fetch(kind):
-    path = os.path.join(CACHE, f"osm_{kind}.tsv")
-    q = f'[out:csv(::type,::id,::lat,::lon,name,brand;true;"\\t")][timeout:300];{OSM_Q[kind] % BBOX}out center;'
+    path = os.path.join(CACHE, f"osm2_{kind}.tsv")
+    q = (f'[out:csv(::type,::id,::lat,::lon,name,brand,opening_hours,phone,"contact:phone",website,"contact:website";'
+         f'true;"\\t")][timeout:300];{OSM_Q[kind] % BBOX}out center;')
     for attempt in range(6):
         ep = OVERPASS[attempt % len(OVERPASS)]
         try:
@@ -232,6 +233,9 @@ def tok_sim(a, b):
     return hit / min(len(a), len(b)) if min(len(a), len(b)) > 1 or hit else 0.0
 
 
+OSM_INFO = {}   # id заведения → [opening_hours, phone, website] из OSM
+
+
 def snap_osm(out):
     pois = []
     for kind in OSM_Q:
@@ -239,13 +243,18 @@ def snap_osm(out):
             parts = line.split("\t")
             if len(parts) < 5 or not parts[2]:
                 continue
-            lat, lon = float(parts[2]), float(parts[3])
-            toks = set(norm_tokens(parts[4])) | set(norm_tokens(parts[5] if len(parts) > 5 else ""))
-            pois.append((lat, lon, toks))
+            try:
+                lat, lon = float(parts[2]), float(parts[3])
+            except ValueError:      # перенос строки внутри значения — пропускаем обрывок
+                continue
+            parts += [""] * (11 - len(parts))
+            toks = set(norm_tokens(parts[4])) | set(norm_tokens(parts[5]))
+            info = [parts[6].strip(), (parts[7] or parts[8]).split(";")[0].strip(), (parts[9] or parts[10]).split(";")[0].strip()]
+            pois.append((lat, lon, toks, info if any(info) else None))
     if not pois:
         return 0
     grid = {}
-    for k, (lat, lon, _) in enumerate(pois):
+    for k, (lat, lon, _, _) in enumerate(pois):
         grid.setdefault((int(lat * 400), int(lon * 400)), []).append(k)   # ячейка ≈ 250 м
     moved = 0
     for f in out:
@@ -257,7 +266,7 @@ def snap_osm(out):
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
                 for k in grid.get((gy + dy, gx + dx), ()):
-                    lat, lon, toks = pois[k]
+                    lat, lon, toks, info = pois[k]
                     d = meters((f[5], f[6]), (lat, lon))
                     if d > 250:
                         continue
@@ -265,7 +274,9 @@ def snap_osm(out):
                     if min(len(mine), len(toks)) == 1:      # однословные названия — только точное совпадение
                         sim = 1.0 if set(mine) == toks else 0.0
                     if sim >= 0.67 and (best is None or (sim, -d) > (best[0], -best[1])):
-                        best = (sim, d, lat, lon)
+                        best = (sim, d, lat, lon, info)
+        if best and best[4]:
+            OSM_INFO[f[0]] = best[4]
         if best and best[1] > 8:
             f[5], f[6] = round(best[2], 6), round(best[3], 6)
             f[-1] = 3      # флаг: точка взята из OSM
@@ -273,6 +284,108 @@ def snap_osm(out):
         elif best:
             f[-1] = 3
     print(f"  OSM: точек {len(pois)}, уточнено по зданию {moved}")
+    return moved
+
+
+# ---- Адресные точки округа (CAMS) -------------------------------------------
+# 2,7 млн официальных адресных точек LA County, поставленных на здание/участок.
+# Для мест, которых нет в OSM, ищем точку с тем же номером дома, улицей и ZIP.
+CAMS = ("https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/"
+        "eGIS_Addressing_ADDRESS_POINTSv2/FeatureServer/0/query")
+CAMS_CACHE = os.path.join(CACHE, "cams.json")
+ADDR_RE = re.compile(r"^\s*(\d+)(?:\s*1/2)?\s+(.*)$")
+UNIT_RE = re.compile(r"\s*(#|\bSTE\b|\bSUITE\b|\bUNIT\b|\bSPC\b|\bSPACE\b|\bBLDG\b|\bFL\b|\bRM\b|\bSTALL\b).*$")
+DIRS = {"N", "S", "E", "W", "NORTH", "SOUTH", "EAST", "WEST"}
+
+
+def parse_addr(a):
+    m = ADDR_RE.match(UNIT_RE.sub("", a.upper()))
+    if not m:
+        return None
+    words = [w for w in re.split(r"[^A-Z0-9]+", m.group(2)) if w]
+    return int(m.group(1)), words
+
+
+def cams_query(where):
+    feats, off = [], 0
+    while True:
+        body = urllib.parse.urlencode({"where": where, "outFields": "Number,StreetName", "outSR": 4326,
+                                       "f": "json", "resultOffset": off, "resultRecordCount": 2000}).encode()
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(CAMS, data=body,
+                                            headers={"User-Agent": "vetted-la/1.0"}), timeout=120) as r:
+                    d = json.load(r)
+                break
+            except Exception:  # noqa
+                if attempt == 3:
+                    return feats
+                time.sleep(5 * (attempt + 1))
+        fs = d.get("features", [])
+        feats += fs
+        if not d.get("exceededTransferLimit") or not fs:
+            return feats
+        off += len(fs)
+
+
+def snap_cams(out):
+    try:
+        cache = json.load(open(CAMS_CACHE))
+    except Exception:  # noqa
+        cache = {}
+    todo = {}
+    for f in out:
+        if f[-1] == 3:            # уже стоит на точке заведения из OSM
+            continue
+        pa = parse_addr(f[2])
+        if pa and f[4]:
+            k = f"{f[4]}|{pa[0]}"
+            if k not in cache:
+                todo.setdefault(f[4], set()).add(pa[0])
+    jobs = [(z, sorted(nums)[i:i + 150]) for z, nums in todo.items() for i in range(0, len(nums), 150)]
+    print(f"  адресные точки округа: {sum(len(v) for v in todo.values())} новых адресов, {len(jobs)} запросов…")
+    from concurrent.futures import ThreadPoolExecutor
+    n_q = 0
+    with ThreadPoolExecutor(10) as ex:
+        results = ex.map(lambda j: (j, cams_query(f"ZipCode='{j[0]}' AND Number IN ({','.join(map(str, j[1]))})")), jobs)
+        for (z, chunk), feats in results:
+            n_q += 1
+            got = {}
+            for ft in feats:
+                a, g = ft["attributes"], ft.get("geometry")
+                if g and a.get("Number") is not None and a.get("StreetName"):
+                    got.setdefault(int(a["Number"]), []).append([a["StreetName"].upper(), round(g["y"], 6), round(g["x"], 6)])
+            for num in chunk:
+                cache[f"{z}|{num}"] = got.get(num, [])
+            if n_q % 50 == 0:
+                json.dump(cache, open(CAMS_CACHE, "w"))
+                print(f"    {n_q}/{len(jobs)}", flush=True)
+    os.makedirs(CACHE, exist_ok=True)
+    json.dump(cache, open(CAMS_CACHE, "w"))
+    moved = 0
+    for f in out:
+        if f[-1] == 3:
+            continue
+        pa = parse_addr(f[2])
+        if not pa:
+            continue
+        words = [w for w in pa[1] if w not in DIRS]
+        cands = cache.get(f"{f[4]}|{pa[0]}", [])
+        pts = []
+        for st, lat, lon in cands:
+            sw = [w for w in re.split(r"[^A-Z0-9]+", st) if w]
+            if sw and all(w in words for w in sw):
+                pts.append((lat, lon))
+        if not pts:
+            continue
+        lat = statistics.median(p[0] for p in pts)
+        lon = statistics.median(p[1] for p in pts)
+        if max(meters((lat, lon), p) for p in pts) > 80 or meters((lat, lon), (f[5], f[6])) > 1500:
+            continue
+        f[5], f[6] = round(lat, 6), round(lon, 6)
+        f[-1] = 4             # флаг: официальная адресная точка округа
+        moved += 1
+    print(f"  адресные точки округа: запросов {n_q}, поставлено на здание {moved}")
     return moved
 
 
@@ -418,6 +531,9 @@ def main():
 
     fixed, suspicious = fix_coords(out)
     osm_moved = snap_osm(out)
+    cams_moved = snap_cams(out)
+    for f in out:
+        f.append(OSM_INFO.get(f[0], 0))
     days = [i[0] for f in facs.values() for i in f["insp"]]
     meta = {
         "built": datetime.datetime.now().isoformat(timespec="minutes"),
@@ -428,7 +544,7 @@ def main():
                      "modified": datetime.datetime.fromtimestamp(it["modified"] / 1000).date().isoformat()}
                     for it in (it_insp, it_viol, it_inv)],
         "count": len(out), "skippedNoGeo": no_geo, "skippedInactive": inactive,
-        "geoFixed": fixed, "geoSuspicious": suspicious, "osmSnapped": osm_moved,
+        "geoFixed": fixed, "geoSuspicious": suspicious, "osmSnapped": osm_moved, "camsSnapped": cams_moved,
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as fh:

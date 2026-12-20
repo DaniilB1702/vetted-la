@@ -11,16 +11,16 @@
 <meta name="apple-mobile-web-app-title" content="Vetted">
 <meta name="description" content="Vetted — строгий санитарный рейтинг ресторанов Лос-Анджелеса на карте.">
 <title>Vetted — санитарный рейтинг LA</title>
-<link rel="icon" href="icon.svg?v=9" type="image/svg+xml">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=9">
+<link rel="icon" href="icon.svg?v=11" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=11">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
-<body data-snap="half">
+<body data-tab="map">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.8l2.75 5.9 6.45.75-4.78 4.4 1.3 6.37L12 17.04 6.28 20.22l1.3-6.37L2.8 9.45l6.45-.75z" fill="currentColor"/></symbol>
@@ -31,10 +31,16 @@
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 3.5 9 3l1.6 4.2-2 1.4a11 11 0 0 0 6.8 6.8l1.4-2L21 15l-.5 2.4A2.4 2.4 0 0 1 18 19.5 15.5 15.5 0 0 1 4.5 6a2.4 2.4 0 0 1 2.1-2.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="4.5" cy="6" r="1.6" fill="currentColor"/><circle cx="4.5" cy="12" r="1.6" fill="currentColor"/><circle cx="4.5" cy="18" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="15" cy="7" r="2.4" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="9" cy="17" r="2.4" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="10" r="2.3" fill="currentColor"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </svg>
 
 <div id="map"></div>
+<button id="mapSearch" class="msearch" aria-label="Поиск мест"><svg><use href="#i-search"/></svg><span>Поиск ресторанов и магазинов</span></button>
+<div id="peek" class="peek" hidden></div>
 <button id="locate" class="fab" aria-label="Показать, где я"><svg><use href="#i-loc"/></svg></button>
 <button id="layersBtn" class="fab fab2" aria-label="Слои карты"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>
 <div id="layers" class="layers" role="menu" aria-label="Слой карты">
@@ -51,18 +57,19 @@
   <div class="grab" id="grab"><i></i></div>
   <div class="head" id="head">
     <div class="brand">
-      <img src="icon.svg?v=9" alt="" width="34" height="34">
+      <img src="icon.svg?v=11" alt="" width="34" height="34">
       <div><b>Vetted</b><small id="dataInfo">Загружаю санитарную базу…</small></div>
     </div>
     <nav class="seg" id="tabs">
       <button data-view="list" class="on">Места</button>
       <button data-view="fav">Избранное<span id="favCount"></span></button>
-      <button data-view="settings">Строгость</button>
+      <button data-view="settings">Настройки</button>
     </nav>
   </div>
 
   <div class="views" id="views">
     <section id="v-list" class="view on">
+      <h2 class="large ph">Места</h2>
       <div class="filters">
         <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Название, адрес, город или ZIP" autocomplete="off"></label>
         <div class="seg small" id="fBand">
@@ -99,7 +106,8 @@
     </section>
 
     <section id="v-settings" class="view">
-      <h2 class="large">Строгость</h2>
+      <h2 class="large">Настройки</h2>
+      <h3 class="setsub">Строгость оценки</h3>
       <p class="hint">Округ ставит «A» за 90+ баллов, даже если нашли 9 нарушений. Vetted считает свой индекс от 0 до 100: серьёзные нарушения, повторы и вредители весят намного больше.</p>
       <div id="settingsBody"></div>
     </section>
@@ -108,11 +116,18 @@
   </div>
 </aside>
 
-<div id="loading"><div class="box"><img src="icon.svg?v=9" alt="" width="64" height="64"><b>Vetted</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
+<nav id="tabbar" class="tabbar" aria-label="Разделы">
+  <button data-tab="map" class="on"><svg><use href="#i-map"/></svg><span>Карта</span></button>
+  <button data-tab="list"><svg><use href="#i-list"/></svg><span>Места</span></button>
+  <button data-tab="fav"><svg><use href="#i-star"/></svg><span>Избранное</span><i id="favBadge"></i></button>
+  <button data-tab="settings"><svg><use href="#i-gear"/></svg><span>Настройки</span></button>
+</nav>
+
+<div id="loading"><div class="box"><img src="icon.svg?v=11" alt="" width="64" height="64"><b>Vetted</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.js"></script>
-<script src="scoring.js?v=9"></script>
-<script src="hours.js?v=9"></script>
-<script src="app.js?v=9"></script>
+<script src="scoring.js?v=11"></script>
+<script src="hours.js?v=11"></script>
+<script src="app.js?v=11"></script>
 </body>
 </html>

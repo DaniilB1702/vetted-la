@@ -29,8 +29,9 @@ jobs:
         with:
           path: |
             .cache/geocode.json
-            .cache/osm_food.tsv
-            .cache/osm_shop.tsv
+            .cache/osm2_food.tsv
+            .cache/osm2_shop.tsv
+            .cache/cams.json
           key: geocode-${{ github.run_id }}
           restore-keys: geocode-
       - name: Собрать данные LA County

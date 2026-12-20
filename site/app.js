@@ -208,7 +208,7 @@ function addLayers() {
     map.easeTo({ center: ft.geometry.coordinates, zoom: z + 0.3, padding: mapPadding() });
   });
   const pop = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 12, className: 'tip' });
-  map.on('click', 'pt', e => { pop.remove(); openDetail(e.features[0].properties.i); });
+  map.on('click', 'pt', e => { pop.remove(); pick(e.features[0].properties.i); });
   for (const id of ['cl', 'pt']) {
     map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', id, () => { map.getCanvas().style.cursor = ''; pop.remove(); });
@@ -268,10 +268,11 @@ function drawFavs() {
     const i = byId.get(id); if (i == null) continue;
     const f = D.f[i], r = R[i];
     const el = pin('favpin', `<div style="--c:${bandOf(r.band).color}"><span>${r.s ?? '—'}</span><em>★</em><b>${esc(title(f[1]))}</b></div>`);
-    el.addEventListener('click', ev => { ev.stopPropagation(); openDetail(i); });
+    el.addEventListener('click', ev => { ev.stopPropagation(); pick(i); });
     favMarkers.push(new maplibregl.Marker({ element: el, anchor: 'left', offset: [-14, 0] }).setLngLat(f.p).addTo(map));
   }
   $('favCount').textContent = favs.size ? favs.size : '';
+  $('favBadge').textContent = favs.size ? favs.size : '';
 }
 
 function passesF(i) {
@@ -413,7 +414,10 @@ function ring(s, color) {
 const isPhone = () => matchMedia('(max-width:760px)').matches;
 
 function mapPadding() {
-  if (isPhone()) return { top: 60, bottom: document.body.dataset.snap === 'peek' ? 160 : innerHeight * 0.52, left: 20, right: 20 };
+  if (isPhone()) {
+    const tb = $('tabbar').offsetHeight, pk = $('peek').hidden ? 0 : $('peek').offsetHeight + 10;
+    return { top: 120, bottom: tb + pk + 30, left: 30, right: 30 };
+  }
   return { left: $('side').offsetWidth + 24, top: 40, bottom: 40, right: 60 };
 }
 function focusMap(f) {
@@ -428,7 +432,7 @@ function openDetail(i, noHash) {
   const totalV = f[9].reduce((a, x) => a + x[4].length, 0);
   const reasons = [...r.reasons.filter(x => x.cap), ...r.reasons.filter(x => x.p)];
   $('v-detail').innerHTML = `
-    <div class="dnav"><button class="back" id="back">${ico('back')}${{ list: 'Места', fav: 'Избранное', settings: 'Строгость' }[lastListView]}</button>
+    <div class="dnav"><button class="back" id="back">${ico('back')}${{ map: 'Карта', list: 'Места', fav: 'Избранное', settings: 'Настройки' }[lastListView]}</button>
       <button class="star ${favs.has(f[0]) ? 'on' : ''}" data-fav="${esc(f[0])}" aria-label="В избранное">${ico('star')}</button></div>
     <h2 class="dtitle">${esc(title(f[1]))}</h2>
     <p class="sub">${esc(title(f[2]))}, ${esc(f[3])}${me ? ' · ' + fmtDist(dist(me, [f[5], f[6]])) : ''}</p>
@@ -444,17 +448,18 @@ function openDetail(i, noHash) {
       : `<li><em>${x.p}</em><span>${esc(x.t)}</span></li>`).join('')}</ul>` : ''}
     <div class="actions">
       <a class="btn primary" href="${appleRoute(f)}" target="_blank" rel="noopener">${ico('car')}Маршрут</a>
+      ${contactBtn(f)}
+      <button class="btn onmap" id="onMap">${ico('pin')}На карте</button>
       <a class="btn" href="${applePlace(f)}" target="_blank" rel="noopener">${ico('map')}Apple Карты</a>
-      <a class="btn" href="${googlePlace(f)}" target="_blank" rel="noopener">${ico('globe')}Google</a>
     </div>
+    <h4 class="sect">Часы и контакты</h4>
+    <div id="hours" class="card"><p class="muted">Ищу часы работы…</p></div>
     <div class="facts">
       <div><small>Проверок за 3 года</small><b>${f[9].length}</b></div>
       <div><small>Средний балл округа</small><b>${offAvg}</b></div>
       <div><small>Всего нарушений</small><b>${totalV}</b></div>
       <div><small>Владелец</small><b class="sm">${esc(title(f[8]))}</b></div>
     </div>
-    <h4 class="sect">Часы и контакты</h4>
-    <div id="hours" class="card"><p class="muted">Ищу в OpenStreetMap…</p></div>
     <h4 class="sect">На что жаловались инспекторы</h4>
     ${catBars(f)}
     <h4 class="sect">История проверок</h4>
@@ -462,9 +467,9 @@ function openDetail(i, noHash) {
     ${f[9].map(inspHtml).join('')}
     <p class="src">Источник: LA County Public Health, Environmental Health. ID ${esc(f[0])}. Pasadena, Long Beach и Vernon проверяют собственные департаменты, их здесь нет.</p>`;
   $('back').onclick = closeDetail;
+  $('onMap').onclick = () => { if (isPhone()) { setTab('map'); showPeek(i); } else map.easeTo({ center: f.p, zoom: 17.5, padding: mapPadding(), duration: 600 }); };
   setView('detail');
   $('views').scrollTop = 0;
-  if (isPhone() && document.body.dataset.snap === 'peek') setSnap('half');
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const pr = document.querySelector('.ring .pr'); if (pr) pr.style.strokeDashoffset = pr.dataset.off;
   }));
@@ -476,10 +481,22 @@ function openDetail(i, noHash) {
   loadHours(f);
 }
 
+// Часы/телефон/сайт: сначала из заранее собранных данных OSM (f[11]), иначе — запрос к Overpass
+async function getInfo(f) {
+  if (f.info !== undefined) return f.info;
+  const pre = f[11];
+  if (pre) return (f.info = { hours: pre[0], phone: pre[1], web: pre[2], name: title(f[1]) });
+  try { f.info = await Hours.lookup(f); } catch (e) { return null; }
+  return f.info;
+}
+function contactBtn(f) {
+  const ph = f[11] && f[11][1];
+  return ph ? `<a class="btn" href="tel:${esc(ph.replace(/[^\d+]/g, ''))}">${ico('phone')}Позвонить</a>` : '';
+}
 async function loadHours(f) {
   const el = $('hours');
   try {
-    const h = await Hours.lookup(f);
+    const h = await getInfo(f);
     if (current == null || D.f[current] !== f) return;
     if (!h) { el.innerHTML = `<p class="muted">Этого места нет в OpenStreetMap. Часы работы есть в <a href="${applePlace(f)}" target="_blank" rel="noopener">Apple Картах</a>.</p>`; return; }
     const week = Hours.parse(h.hours), st = Hours.status(week), rows = Hours.rows(week);
@@ -491,7 +508,7 @@ async function loadHours(f) {
       ${h.phone ? `<div class="hrow">${ico('phone')}<a href="tel:${esc(h.phone.replace(/[^\d+]/g, ''))}">${esc(h.phone)}</a></div>` : ''}
       ${h.web ? `<div class="hrow">${ico('globe')}<a href="${esc(h.web)}" target="_blank" rel="noopener">${esc(h.web.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a></div>` : ''}
       ${h.cuisine ? `<p class="muted tiny">Кухня: ${esc(h.cuisine.replace(/;/g, ', ').replace(/_/g, ' '))}</p>` : ''}
-      <p class="muted tiny">Данные OpenStreetMap («${esc(h.name)}»). Перед поездкой сверьте в Apple Картах.</p>`;
+      <p class="muted tiny">Данные OpenStreetMap. Перед поездкой сверьте в <a href="${applePlace(f)}" target="_blank" rel="noopener">Apple Картах</a> или <a href="${googlePlace(f)}" target="_blank" rel="noopener">Google</a>.</p>`;
   } catch (e) {
     el.innerHTML = `<p class="muted">Сервер OpenStreetMap не ответил. <a href="#" id="retryH">Повторить</a> или посмотрите в <a href="${applePlace(f)}" target="_blank" rel="noopener">Apple Картах</a>.</p>`;
     $('retryH').onclick = ev => { ev.preventDefault(); el.innerHTML = '<p class="muted">Ищу…</p>'; loadHours(f); };
@@ -499,11 +516,61 @@ async function loadHours(f) {
 }
 
 function closeDetail() {
+  const i = current;
+  history.replaceState(null, '', location.pathname);
+  if (isPhone() && lastListView === 'map' && i != null) { setTab('map'); showPeek(i); return; }
+  clearSel();
+  setView(lastListView);
+}
+function clearSel() {
   current = null;
   if (selMarker) { selMarker.remove(); selMarker = null; }
-  current = null; hideSelectedPoint();
-  history.replaceState(null, '', location.pathname);
-  setView(lastListView);
+  hideSelectedPoint();
+}
+
+// ---------- Карточка места поверх карты (телефон) ----------
+function pick(i) { if (isPhone()) showPeek(i); else openDetail(i); }
+function selectOnMap(i) {
+  const f = D.f[i], r = R[i], b = bandOf(r.band);
+  current = i;
+  if (selMarker) selMarker.remove();
+  hideSelectedPoint();
+  selMarker = new maplibregl.Marker({ element: pin('sel', `<div style="--c:${b.color}"><b>${r.s ?? '—'}</b></div>`), anchor: 'center' })
+    .setLngLat(f.p).addTo(map);
+}
+function hoursLine(h) {
+  if (!h || !h.hours) return '';
+  const st = Hours.status(Hours.parse(h.hours));
+  if (!st) return '';
+  return st.open ? `<span class="open">Открыто</span> до ${st.until}` : `<span class="closed">Закрыто</span>${st.next ? ' · откроется ' + st.next : ''}`;
+}
+function showPeek(i) {
+  const f = D.f[i], r = R[i], b = bandOf(r.band), pk = $('peek');
+  selectOnMap(i);
+  const ph = f[11] && f[11][1];
+  pk.innerHTML = `<div class="pk" id="pkOpen">
+      <span class="sc" style="background:${b.color}">${r.s ?? '—'}</span>
+      <div><h3>${esc(title(f[1]))}</h3><p>${b.ru} · ${esc(title(f[2]))}${me ? ' · ' + fmtDist(dist(me, [f[5], f[6]])) : ''}</p>
+        <p id="pkHours">${f[11] ? hoursLine(getInfoSync(f)) || esc(typeRu(D.types[f[7]])) : esc(typeRu(D.types[f[7]]))}</p></div>
+      <button class="x" id="pkClose" aria-label="Закрыть">${ico('x')}</button>
+    </div>
+    <div class="pa">
+      <a class="primary" href="${appleRoute(f)}" target="_blank" rel="noopener">${ico('car')}Маршрут</a>
+      ${ph ? `<a href="tel:${esc(ph.replace(/[^\d+]/g, ''))}">${ico('phone')}Звонок</a>` : ''}
+      <button id="pkMore">Подробнее</button>
+    </div>`;
+  pk.hidden = false;
+  document.body.dataset.peek = '1';
+  $('pkClose').onclick = e => { e.stopPropagation(); hidePeek(); };
+  $('pkOpen').onclick = $('pkMore').onclick = () => { lastListView = 'map'; openDetail(i); };
+  focusMap(f);
+  if (!f[11]) getInfo(f).then(h => { if (current === i && $('pkHours')) { const l = hoursLine(h); if (l) $('pkHours').innerHTML = l; } });
+}
+function getInfoSync(f) { const p = f[11]; return p ? { hours: p[0], phone: p[1], web: p[2] } : null; }
+function hidePeek() {
+  $('peek').hidden = true;
+  delete document.body.dataset.peek;
+  clearSel();
 }
 
 // ---------- Настройки ----------
@@ -636,6 +703,8 @@ function setView(v) {
   document.body.dataset.view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === v || (v === 'detail' && b.dataset.view === lastListView)));
+  document.body.dataset.tab = v;
+  document.querySelectorAll('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === (v === 'detail' ? lastListView : v)));
   if (v === 'fav') renderFavs();
   if (v === 'settings') renderSettings();
 }
@@ -643,44 +712,24 @@ $('tabs').addEventListener('click', e => {
   const v = e.target.closest('button')?.dataset.view; if (!v) return;
   if (current != null) closeDetail();
   setView(v); $('views').scrollTop = 0;
-  if (isPhone() && document.body.dataset.snap === 'peek') setSnap('half');
 });
 
-// ---------- Шторка на телефоне (как в Apple Картах) ----------
-function setSnap(s) { document.body.dataset.snap = s; }
-{
-  const side = $('side');
-  let y0 = null, t0 = 0, base = 0, moved = false;
-  const snapY = s => { const h = side.offsetHeight; return s === 'full' ? 0 : s === 'half' ? h - innerHeight * 0.52 : h - 150; };
-  const down = e => {
-    if (!isPhone() || e.target.closest('input,select,button:not(.grab)')) return;
-    y0 = e.clientY; t0 = performance.now(); base = snapY(document.body.dataset.snap); moved = false;
-    side.classList.add('drag'); side.setPointerCapture?.(e.pointerId);
-  };
-  const move = e => {
-    if (y0 == null) return;
-    const dy = e.clientY - y0; if (Math.abs(dy) > 4) moved = true;
-    side.style.transform = `translateY(${Math.max(0, base + dy)}px)`;
-  };
-  const up = e => {
-    if (y0 == null) return;
-    const dy = e.clientY - y0, v = dy / Math.max(1, performance.now() - t0);
-    const pos = base + dy; y0 = null;
-    side.classList.remove('drag'); side.style.transform = '';
-    if (!moved) { setSnap(document.body.dataset.snap === 'peek' ? 'half' : document.body.dataset.snap === 'half' ? 'full' : 'half'); return; }
-    const order = ['full', 'half', 'peek'];
-    let s;
-    if (Math.abs(v) > 0.5) { const i = order.indexOf(document.body.dataset.snap); s = order[Math.max(0, Math.min(2, i + (v > 0 ? 1 : -1)))]; }
-    else s = order.reduce((a, b) => Math.abs(snapY(b) - pos) < Math.abs(snapY(a) - pos) ? b : a);
-    setSnap(s);
-  };
-  for (const el of [$('grab'), $('head')]) { el.addEventListener('pointerdown', down); }
-  side.addEventListener('pointermove', move);
-  side.addEventListener('pointerup', up);
-  side.addEventListener('pointercancel', up);
-  $('q').addEventListener('focus', () => { if (isPhone()) setSnap('full'); });
-  map.on('dragstart', () => { if (isPhone() && document.body.dataset.snap !== 'peek') setSnap('peek'); });
+// ---------- Нижние вкладки (телефон) ----------
+function setTab(t) {
+  if (t === 'map') {
+    if (view === 'detail') { const i = current; history.replaceState(null, '', location.pathname); if (i != null) { current = i; } }
+    lastListView = 'map';
+    document.body.dataset.tab = 'map';
+    document.querySelectorAll('#tabbar button').forEach(b => b.classList.toggle('on', b.dataset.tab === 'map'));
+    requestAnimationFrame(() => map.resize());
+    return;
+  }
+  if (!$('peek').hidden) hidePeek();
+  if (current != null && view === 'detail') clearSel();
+  setView(t); $('views').scrollTop = 0;
 }
+$('tabbar').addEventListener('click', e => { const t = e.target.closest('button')?.dataset.tab; if (t) setTab(t); });
+$('mapSearch').onclick = () => { setTab('list'); setTimeout(() => $('q').focus(), 50); };
 
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-goto]');
@@ -691,13 +740,17 @@ document.addEventListener('click', e => {
   if (li) openDetail(+li.dataset.i);
 });
 
+map.on('click', e => {
+  if (!isPhone() || $('peek').hidden) return;
+  if (!map.queryRenderedFeatures(e.point, { layers: ['pt', 'cl'].filter(id => map.getLayer(id)) }).length) hidePeek();
+});
+
 function locate() {
   if (!navigator.geolocation) return;
   navigator.geolocation.getCurrentPosition(p => {
     me = [p.coords.latitude, p.coords.longitude];
     if (meMarker) meMarker.remove();
     meMarker = new maplibregl.Marker({ element: pin('me', '<i></i>') }).setLngLat([me[1], me[0]]).addTo(map);
-    if (isPhone()) setSnap('half');
     map.easeTo({ center: [me[1], me[0]], zoom: 15, padding: mapPadding() });
     renderList();
   }, () => { $('count').insertAdjacentHTML('afterbegin', '<span class="warn">Нет доступа к геолокации. </span>'); }, { enableHighAccuracy: true, timeout: 10000 });
@@ -720,7 +773,7 @@ map.on('moveend', () => { clearTimeout(mvT); mvT = setTimeout(() => { if (view =
 
 function fromHash() {
   const id = decodeURIComponent(location.hash.slice(1));
-  if (id && byId.has(id)) openDetail(byId.get(id), true);
+  if (id && byId.has(id)) { if (isPhone()) { setTab('map'); showPeek(byId.get(id)); } else openDetail(byId.get(id), true); }
 }
 addEventListener('hashchange', fromHash);
 
@@ -732,6 +785,7 @@ addEventListener('hashchange', fromHash);
   rescore();
   buildMarkers();
   setView('list');
+  if (isPhone()) setTab('map');
   renderList();
   fromHash();
 })();
