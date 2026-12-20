@@ -63,7 +63,7 @@ async function load() {
   const now = new Date();
   today = Math.floor((Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) - EPOCH.getTime()) / 864e5);
   spreadDupes();
-  D.f.forEach((f, i) => { byId.set(f[0], i); f.kind = kindOf(D.types[f[7]]); f.hay = (f[1] + ' ' + f[2] + ' ' + f[3] + ' ' + f[4]).toUpperCase(); });
+  D.f.forEach((f, i) => { byId.set(f[0], i); f.kind = kindOf(D.types[f[7]]); f.hay = norm(f[1] + ' ' + f[2] + ' ' + f[3] + ' ' + f[4]); f.hayC = f.hay.replace(/ /g, ''); });
   const src = D.meta.sources[0];
   $('dataInfo').textContent = `${D.f.length.toLocaleString('ru-RU')} мест · проверки до ${new Date(D.meta.to).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}`;
   $('dataInfo').title = `Источник: LA County Public Health, ${src.title} (обновлено ${src.modified}). Сборка ${D.meta.built}.`;
@@ -287,14 +287,65 @@ function passesF(i) {
 function passes(i, skipF) {
   const f = D.f[i], r = R[i];
   if (!skipF && !passesF(i)) return false;
-  const type = $('fType').value;
+  const type = norm($('q').value) ? 'all' : $('fType').value;   // при поиске ищем среди всех типов
   if (type !== 'all' && f.kind !== type) return false;
   if (band === 1 && r.band !== 1) return false;
   if (band === 2 && !(r.band === 1 || r.band === 2)) return false;
   if (band === 4 && r.band !== 4) return false;
-  const q = $('q').value.trim().toUpperCase();
-  if (q && !q.split(/\s+/).every(t => f.hay.includes(t))) return false;
+  const m = matches();
+  if (m && !m.has(i)) return false;
   return true;
+}
+
+// ---------- Поиск, терпимый к написанию ----------
+// Апострофы, точки, дефисы, регистр и диакритика не важны («Daves», «Dave’s», «dave s» — одно и то же);
+// если точных совпадений нет — допускаем опечатку в 1–2 буквы.
+function norm(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/['’‘`´ʼ.]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9а-яё]+/g, ' ').trim();
+}
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+let mKey = null, mSet = null, mFuzzy = false;
+const mTier = new Map();   // 0 — совпало название, 1 — адрес/город/ZIP, 2 — похожее написание
+function matches() {
+  const q = norm($('q').value);
+  if (q === mKey) return mSet;
+  mKey = q; mFuzzy = false; mTier.clear();
+  if (!q) return (mSet = null);
+  const toks = q.split(' '), qc = q.replace(/ /g, '');
+  const tokIn = (hay, t) => t.length === 1 ? (' ' + hay + ' ').includes(' ' + t + ' ') : t.length === 2 ? (' ' + hay).includes(' ' + t) : hay.includes(t);
+  D.f.forEach((f, i) => {
+    f.nm ??= norm(f[1]);
+    if (toks.every(t => tokIn(f.nm, t)) || (qc.length >= 4 && f.nm.replace(/ /g, '').includes(qc))) mTier.set(i, 0);
+    else if (toks.every(t => tokIn(f.hay, t)) || (qc.length >= 4 && f.hayC.includes(qc))) mTier.set(i, 1);
+  });
+  if ([...mTier.values()].filter(v => v === 0).length < 10) {
+    D.f.forEach((f, i) => {
+      if (mTier.has(i)) return;
+      const words = f.nm.split(' ');
+      const ok = toks.every(t => {
+        if (tokIn(f.nm, t)) return true;
+        if (t.length < 4) return false;
+        const max = t.length >= 8 ? 2 : 1;
+        return words.some(w => lev(t, w, max) <= max || lev(t, w.slice(0, t.length), max) <= max);
+      }) && toks.some(t => t.length >= 4);
+      if (ok) { mTier.set(i, 2); mFuzzy = true; }
+    });
+  }
+  return (mSet = new Set(mTier.keys()));
 }
 
 // ---------- Список ----------
@@ -310,7 +361,8 @@ function item(i) {
 }
 
 function renderList() {
-  const bounds = $('fBounds').checked ? map.getBounds() : null;
+  const searching = !!norm($('q').value);
+  const bounds = $('fBounds').checked && !searching ? map.getBounds() : null;
   let idx = [], hidden = 0;
   for (let i = 0; i < D.f.length; i++) {
     if (!passes(i, true)) continue;
@@ -318,19 +370,22 @@ function renderList() {
     if (!passesF(i)) { hidden++; continue; }
     idx.push(i);
   }
-  const sort = $('fSort').value;
+  const sort = searching ? 'near' : $('fSort').value;
   if (sort === 'dist' && !me) { locate(); }
+  const c = map.getCenter(), from = me || [c.lat, c.lng];
   const cmp = {
     safe: (a, b) => (R[b].s ?? -1) - (R[a].s ?? -1),
     unsafe: (a, b) => (R[a].s ?? 999) - (R[b].s ?? 999),
     dist: me ? (a, b) => dist(me, [D.f[a][5], D.f[a][6]]) - dist(me, [D.f[b][5], D.f[b][6]]) : null,
+    near: (a, b) => (mTier.get(a) - mTier.get(b)) || dist(from, [D.f[a][5], D.f[a][6]]) - dist(from, [D.f[b][5], D.f[b][6]]),
     recent: (a, b) => D.f[b][9][0][0] - D.f[a][9][0][0],
     name: (a, b) => D.f[a][1].localeCompare(D.f[b][1]),
   }[sort];
   if (cmp) idx.sort(cmp);
   const counts = [0, 0, 0, 0, 0];
   idx.forEach(i => counts[R[i].band]++);
-  $('count').innerHTML = `<b>${idx.length.toLocaleString('ru-RU')}</b> мест` +
+  $('count').innerHTML = (searching ? `<span class="srt">Сначала совпадения в названии, ${me ? 'ближе к вам' : 'ближе к центру карты'}${mFuzzy ? ', затем похожие написания' : ''}</span>` : '') +
+    `<b>${idx.length.toLocaleString('ru-RU')}</b> мест` +
     BANDS.map(b => `<span><i style="background:${b.color}"></i>${counts[b.k]}</span>`).join('') +
     (hidden ? `<button class="hidden-n" data-goto="settings">скрыто ${hidden.toLocaleString('ru-RU')}</button>` : '');
   $('list').innerHTML = idx.slice(0, listLimit).map(item).join('') ||
@@ -745,17 +800,21 @@ map.on('click', e => {
   if (!map.queryRenderedFeatures(e.point, { layers: ['pt', 'cl'].filter(id => map.getLayer(id)) }).length) hidePeek();
 });
 
-function locate() {
+let askedGeo = false;
+function locate(quiet) {
   if (!navigator.geolocation) return;
+  askedGeo = true;
   navigator.geolocation.getCurrentPosition(p => {
     me = [p.coords.latitude, p.coords.longitude];
     if (meMarker) meMarker.remove();
     meMarker = new maplibregl.Marker({ element: pin('me', '<i></i>') }).setLngLat([me[1], me[0]]).addTo(map);
-    map.easeTo({ center: [me[1], me[0]], zoom: 15, padding: mapPadding() });
+    if (quiet !== true) map.easeTo({ center: [me[1], me[0]], zoom: 15, padding: mapPadding() });
     renderList();
-  }, () => { $('count').insertAdjacentHTML('afterbegin', '<span class="warn">Нет доступа к геолокации. </span>'); }, { enableHighAccuracy: true, timeout: 10000 });
+  }, () => { if (quiet === true) return; $('count').insertAdjacentHTML('afterbegin', '<span class="warn">Нет доступа к геолокации. </span>'); }, { enableHighAccuracy: true, timeout: 10000 });
 }
 $('locate').onclick = locate;
+// При первом поиске спрашиваем геолокацию, чтобы показывать сначала ближайшие места
+$('q').addEventListener('focus', () => { if (!me && !askedGeo) locate(true); });
 
 let qT;
 $('q').addEventListener('input', () => { clearTimeout(qT); qT = setTimeout(() => { listLimit = 150; refreshMap(); renderList(); }, 200); });
