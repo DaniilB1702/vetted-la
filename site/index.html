@@ -11,14 +11,14 @@
 <meta name="apple-mobile-web-app-title" content="Vetted">
 <meta name="description" content="Vetted — строгий санитарный рейтинг ресторанов Лос-Анджелеса на карте.">
 <title>Vetted — санитарный рейтинг LA</title>
-<link rel="icon" href="icon.svg?v=7" type="image/svg+xml">
-<link rel="apple-touch-icon" href="apple-touch-icon.png?v=7">
+<link rel="icon" href="icon.svg?v=8" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png?v=8">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body data-snap="half">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -36,12 +36,22 @@
 
 <div id="map"></div>
 <button id="locate" class="fab" aria-label="Показать, где я"><svg><use href="#i-loc"/></svg></button>
+<button id="layersBtn" class="fab fab2" aria-label="Слои карты"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 13 10 5 10-5"/></svg></button>
+<div id="layers" class="layers" role="menu" aria-label="Слой карты">
+  <div class="lt">Карта</div>
+  <div class="lg">
+    <button data-layer="std"><i class="sw sw-std"></i>Стандарт</button>
+    <button data-layer="sat"><i class="sw sw-sat"></i>Спутник</button>
+    <button data-layer="light"><i class="sw sw-light"></i>Светлая</button>
+    <button data-layer="dark"><i class="sw sw-dark"></i>Тёмная</button>
+  </div>
+</div>
 
 <aside id="side">
   <div class="grab" id="grab"><i></i></div>
   <div class="head" id="head">
     <div class="brand">
-      <img src="icon.svg?v=7" alt="" width="34" height="34">
+      <img src="icon.svg?v=8" alt="" width="34" height="34">
       <div><b>Vetted</b><small id="dataInfo">Загружаю санитарную базу…</small></div>
     </div>
     <nav class="seg" id="tabs">
@@ -98,11 +108,11 @@
   </div>
 </aside>
 
-<div id="loading"><div class="box"><img src="icon.svg?v=7" alt="" width="64" height="64"><b>Vetted</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
+<div id="loading"><div class="box"><img src="icon.svg?v=8" alt="" width="64" height="64"><b>Vetted</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/5.9.0/maplibre-gl.js"></script>
-<script src="scoring.js?v=7"></script>
-<script src="hours.js?v=7"></script>
-<script src="app.js?v=7"></script>
+<script src="scoring.js?v=8"></script>
+<script src="hours.js?v=8"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

@@ -251,3 +251,26 @@ legend{font-size:13px;color:var(--ink2);text-transform:uppercase;letter-spacing:
 
 .how{color:var(--ink2);font-size:13px;line-height:1.45;margin:-2px 4px 10px}
 .dnav{background:light-dark(rgb(246 246 248 / .97),rgb(28 28 30 / .97))!important;-webkit-backdrop-filter:blur(20px)}
+
+/* Переключатель слоёв карты */
+.fab svg{width:20px;height:20px}
+.fab2{top:156px}
+.layers{position:fixed;z-index:600;right:60px;top:108px;width:236px;padding:12px;border-radius:16px;background:var(--glass);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);box-shadow:0 10px 40px rgb(0 0 0 / .25);opacity:0;transform:scale(.96);transform-origin:top right;pointer-events:none;transition:opacity .18s,transform .18s}
+.layers.open{opacity:1;transform:none;pointer-events:auto}
+.layers .lt{font-size:13px;font-weight:600;color:var(--ink2);margin:0 2px 8px}
+.layers .lg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.layers button{border:0;background:none;padding:0;color:var(--ink);font:inherit;font-size:13px;display:grid;gap:5px;justify-items:center;cursor:pointer}
+.layers .sw{display:block;width:100%;height:64px;border-radius:12px;border:2.5px solid transparent;background-size:cover;background-position:center;box-shadow:inset 0 0 0 .5px rgb(0 0 0 / .15)}
+.layers button.on{color:var(--blue);font-weight:600}
+.layers button.on .sw{border-color:var(--blue)}
+.sw-std{background:linear-gradient(135deg,transparent 46%,#fff 46% 50%,transparent 50%),linear-gradient(45deg,transparent 58%,#ffd27a 58% 63%,transparent 63%),radial-gradient(circle at 25% 30%,#c6e7b5 0 22%,transparent 23%),linear-gradient(#a8d3f5 0 0) right bottom/38% 34% no-repeat,#f2efe9}
+.sw-sat{background-image:url(https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/13081/5613)}
+.sw-light{background:linear-gradient(135deg,transparent 46%,#fff 46% 50%,transparent 50%),linear-gradient(45deg,transparent 58%,#e3e3e3 58% 61%,transparent 61%),#f5f4f0}
+.sw-dark{background:linear-gradient(135deg,transparent 46%,#4a4a4f 46% 50%,transparent 50%),linear-gradient(45deg,transparent 58%,#3a3a3f 58% 61%,transparent 61%),#1c1c1e}
+@media (max-width:760px){
+  .fab2{top:auto;bottom:calc(52dvh + 60px)}
+  body[data-snap=peek] .fab2{bottom:calc(150px + env(safe-area-inset-bottom) + 60px)}
+  body[data-snap=full] .fab2{opacity:0;pointer-events:none}
+  .layers{top:auto;right:60px;bottom:calc(52dvh + 12px);transform-origin:bottom right}
+  body[data-snap=peek] .layers{bottom:calc(150px + env(safe-area-inset-bottom) + 12px)}
+}

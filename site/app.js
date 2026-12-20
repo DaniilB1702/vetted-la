@@ -76,9 +76,37 @@ function rescore() {
 
 // ---------- Карта (MapLibre + векторные карты OpenFreeMap) ----------
 const darkMQ = matchMedia('(prefers-color-scheme: dark)');
-const styleUrl = () => `https://tiles.openfreemap.org/styles/${darkMQ.matches ? 'dark' : 'positron'}`;
+// Слои карты. «Стандарт» — подробная цветная карта OpenFreeMap Liberty; «Спутник» — снимки Esri World Imagery
+// с подписями и дорогами из той же векторной карты поверх; «Светлая»/«Тёмная» — минималистичные.
+const OFM = 'https://tiles.openfreemap.org/styles/';
+const LAYERS = {
+  std:   { ru: 'Стандарт' },
+  sat:   { ru: 'Спутник' },
+  light: { ru: 'Светлая' },
+  dark:  { ru: 'Тёмная' },
+};
+let layer = LAYERS[LS.get('cleanla.layer')] ? LS.get('cleanla.layer') : 'std';
+const styleCache = {};
+async function getJSON(u) { return styleCache[u] ||= fetch(u).then(r => r.json()); }
+async function buildStyle(k) {
+  if (k === 'light') return OFM + 'positron';
+  if (k === 'dark') return OFM + 'dark';
+  if (k === 'std') return OFM + 'liberty';
+  const base = structuredClone(await getJSON(OFM + 'liberty'));
+  const keep = l => l.type === 'symbol' || (l.type === 'line' && /^(road|highway|bridge|tunnel)_/.test(l.id) && !/casing/.test(l.id));
+  const top = base.layers.filter(keep).map(l => {
+    if (l.type === 'line') { l.paint = { ...l.paint, 'line-color': 'rgba(255,255,255,.35)' }; }
+    if (l.type === 'symbol' && l.paint) { l.paint = { ...l.paint, 'text-color': '#fff', 'text-halo-color': 'rgba(0,0,0,.75)', 'text-halo-width': 1.4 }; }
+    return l;
+  });
+  base.sources.sat = { type: 'raster', tileSize: 256, maxzoom: 19,
+    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
+    attribution: 'Снимки © Esri, Maxar, Earthstar Geographics' };
+  base.layers = [{ id: 'sat', type: 'raster', source: 'sat' }, ...top];
+  return base;
+}
 const map = new maplibregl.Map({
-  container: 'map', style: styleUrl(), center: [-118.30, 34.05], zoom: 11.5,
+  container: 'map', style: OFM + (layer === 'dark' ? 'dark' : layer === 'light' ? 'positron' : 'liberty'), center: [-118.30, 34.05], zoom: 11.5,
   attributionControl: false, dragRotate: false, pitchWithRotate: false, maxZoom: 19,
 });
 map.touchZoomRotate.disableRotation();
@@ -91,7 +119,7 @@ let meMarker = null, selMarker = null, favMarkers = [];
 // Подкрашиваем positron под Apple Карты: голубая вода, мягкая зелень парков
 function tintBasemap() {
   const set = (id, prop, v) => { if (map.getLayer(id)) try { map.setPaintProperty(id, prop, v); } catch {} };
-  if (!darkMQ.matches) {
+  if (layer === 'light') {
     set('background', 'background-color', '#f5f4f0');
     set('water', 'fill-color', '#b9d8f2');
     set('park', 'fill-color', '#d9ecd0');
@@ -149,6 +177,7 @@ function geojson() {
   return { type: 'FeatureCollection', features: feats };
 }
 
+let handlersBound = false;
 function addLayers() {
   if (map.getSource('places')) return;
   map.addSource('places', { type: 'geojson', data: geojson(), cluster: true, clusterMaxZoom: 14, clusterRadius: 46,
@@ -171,6 +200,8 @@ function addLayers() {
     'text-field': ['to-string', ['get', 's']], 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-allow-overlap': false, 'text-padding': 1,
   }, paint: { 'text-color': '#fff' } });
 
+  if (handlersBound) return;
+  handlersBound = true;
   map.on('click', 'cl', async e => {
     const ft = e.features[0];
     const z = await map.getSource('places').getClusterExpansionZoom(ft.properties.cluster_id);
@@ -199,11 +230,25 @@ function refreshMap() {
 }
 const buildMarkers = refreshMap;
 
-// При смене темы системы меняем стиль карты
-darkMQ.addEventListener('change', () => { map.setStyle(styleUrl()); map.once('styledata', () => map.once('idle', () => { tintBasemap(); addLayers(); refreshMap(); })); });
-map.on('load', () => {
+// Переключение слоя карты
+async function setLayer(k) {
+  if (!LAYERS[k]) return;
+  layer = k; LS.set('cleanla.layer', k);
+  document.querySelectorAll('#layers [data-layer]').forEach(b => b.classList.toggle('on', b.dataset.layer === k));
+  document.body.dataset.layer = k;
+  const st = await buildStyle(k);
+  map.setStyle(st, { diff: false });
+  map.once('style.load', () => { tintBasemap(); addLayers(); refreshMap(); });
+}
+map.on('load', async () => {
   tintBasemap();
+  if (layer === 'sat') setLayer('sat');
 });
+document.body.dataset.layer = layer;
+$('layersBtn').onclick = e => { e.stopPropagation(); $('layers').classList.toggle('open'); };
+$('layers').onclick = e => { const b = e.target.closest('[data-layer]'); if (b) { setLayer(b.dataset.layer); $('layers').classList.remove('open'); } };
+document.addEventListener('click', e => { if (!e.target.closest('#layers,#layersBtn')) $('layers').classList.remove('open'); });
+document.querySelectorAll('#layers [data-layer]').forEach(b => b.classList.toggle('on', b.dataset.layer === layer));
 function pin(cls, html) { const el = document.createElement('div'); el.className = cls; el.innerHTML = html; return el; }
 
 function drawFavs() {
