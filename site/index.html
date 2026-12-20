@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Spotless">
+<meta name="description" content="Spotless — строгий санитарный рейтинг ресторанов Лос-Анджелеса на карте.">
+<title>Spotless — санитарный рейтинг LA</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-snap="half">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.8l2.75 5.9 6.45.75-4.78 4.4 1.3 6.37L12 17.04 6.28 20.22l1.3-6.37L2.8 9.45l6.45-.75z" fill="currentColor"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M5.2 10.2 6.8 5.9A2 2 0 0 1 8.7 4.6h6.6a2 2 0 0 1 1.9 1.3l1.6 4.3A2.5 2.5 0 0 1 20.5 12.6V17a1 1 0 0 1-1 1h-1.3a1 1 0 0 1-1-1v-1.2H6.8V17a1 1 0 0 1-1 1H4.5a1 1 0 0 1-1-1v-4.4a2.5 2.5 0 0 1 1.7-2.4ZM7 10h10l-1.3-3.6a.8.8 0 0 0-.75-.5H9.05a.8.8 0 0 0-.75.5zm-.5 4a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Zm11 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4 3.5 6v14L9 18l6 2 5.5-2V4L15 6 9 4Zm0 0v14m6-12v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 12h17M12 3.5c2.6 2.6 2.6 14.4 0 17M12 3.5c-2.6 2.6-2.6 14.4 0 17" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+  <symbol id="i-loc" viewBox="0 0 24 24"><path d="M21 3 3 10.5l7.5 3 3 7.5z" fill="currentColor"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.6 3.5 9 3l1.6 4.2-2 1.4a11 11 0 0 0 6.8 6.8l1.4-2L21 15l-.5 2.4A2.4 2.4 0 0 1 18 19.5 15.5 15.5 0 0 1 4.5 6a2.4 2.4 0 0 1 2.1-2.5Z" fill="currentColor"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+</svg>
+
+<div id="map"></div>
+<button id="locate" class="fab" aria-label="Показать, где я"><svg><use href="#i-loc"/></svg></button>
+
+<aside id="side">
+  <div class="grab" id="grab"><i></i></div>
+  <div class="head" id="head">
+    <div class="brand">
+      <img src="icon.svg" alt="" width="36" height="36">
+      <div><b>Spotless</b><small id="dataInfo">Загружаю санитарную базу…</small></div>
+    </div>
+    <nav class="seg" id="tabs">
+      <button data-view="list" class="on">Места</button>
+      <button data-view="fav">Избранное<span id="favCount"></span></button>
+      <button data-view="settings">Строгость</button>
+    </nav>
+  </div>
+
+  <div class="views" id="views">
+    <section id="v-list" class="view on">
+      <div class="filters">
+        <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Название, адрес, город или ZIP" autocomplete="off"></label>
+        <div class="seg small" id="fBand">
+          <button data-b="0" class="on">Все</button>
+          <button data-b="1">Безопасно</button>
+          <button data-b="2">Приемлемо+</button>
+          <button data-b="4">Избегать</button>
+        </div>
+        <div class="row">
+          <select id="fType" aria-label="Тип заведений">
+            <option value="rest">Рестораны</option>
+            <option value="mkt">Магазины и маркеты</option>
+            <option value="all">Все заведения</option>
+          </select>
+          <select id="fSort" aria-label="Сортировка">
+            <option value="safe">Сначала безопасные</option>
+            <option value="unsafe">Сначала опасные</option>
+            <option value="dist">Ближе ко мне</option>
+            <option value="recent">Недавно проверены</option>
+            <option value="name">По алфавиту</option>
+          </select>
+        </div>
+        <label class="toggle"><span>Только в области карты</span><input type="checkbox" id="fBounds" checked><i></i></label>
+      </div>
+      <div id="count" class="count"></div>
+      <ul id="list" class="group list"></ul>
+      <button id="more" class="more" hidden>Показать ещё</button>
+    </section>
+
+    <section id="v-fav" class="view">
+      <h2 class="large">Избранное</h2>
+      <p class="hint">Нажмите звёздочку в карточке места. Избранные места видны на карте отдельными метками.</p>
+      <ul id="favList" class="group list"></ul>
+    </section>
+
+    <section id="v-settings" class="view">
+      <h2 class="large">Строгость</h2>
+      <p class="hint">Округ ставит «A» за 90+ баллов, даже если нашли 9 нарушений. Spotless считает свой индекс от 0 до 100: серьёзные нарушения, повторы и вредители весят намного больше.</p>
+      <div class="seg" id="presets"></div>
+      <div id="settingsForm"></div>
+      <details class="group method">
+        <summary>Как считается индекс</summary>
+        <ol>
+          <li>Берутся последние <i>N</i> проверок за 3 года. Для каждой: 100 минус сумма штрафов за нарушения.</li>
+          <li>Штраф = вес по тяжести (в баллах округа: 1 — мелкое, 2 — критичное, 4 — серьёзное, 11 — угроза здоровью, а также приостановка и изъятие) × множитель категории.</li>
+          <li>Проверки усредняются с затуханием: последняя важнее старых.</li>
+          <li>Если одна и та же критичная проблема повторяется в нескольких проверках, добавляется штраф.</li>
+          <li>Потолки: вредители, закрытия, серьёзные нарушения или оценка B/C ограничивают максимум.</li>
+          <li>Если место давно не проверяли, это небольшой штраф и пометка.</li>
+        </ol>
+      </details>
+    </section>
+
+    <section id="v-detail" class="view"></section>
+  </div>
+</aside>
+
+<div id="loading"><div class="box"><img src="icon.svg" alt="" width="56" height="56"><b>Spotless</b><small>Загружаю санитарную базу LA County</small><div class="bar"><i id="lbar"></i></div><small id="ltext">0 МБ</small></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+<script src="scoring.js"></script>
+<script src="hours.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
