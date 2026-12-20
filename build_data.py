@@ -14,7 +14,8 @@ import csv, io, json, math, os, re, statistics, sys, time, datetime, urllib.requ
 
 ORG = "RmCCgQtiZLDCtblq"  # LA County
 ARC = "https://www.arcgis.com/sharing/rest"
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site", "data", "data.json")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(ROOT, "site", "data", "data.json")
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
 EPOCH = datetime.date(2000, 1, 1)
 
@@ -205,13 +206,16 @@ def osm_fetch(kind):
                 text = r.read().decode("utf-8", "replace")
             if text.startswith("@type") and text.count("\n") > 1000:
                 open(path, "w").write(text)
+                os.makedirs(os.path.join(ROOT, "osm"), exist_ok=True)
+                open(os.path.join(ROOT, "osm", f"osm2_{kind}.tsv"), "w").write(text)   # запасная копия в репозитории
                 return text
         except Exception:  # noqa
             pass
         time.sleep(20)
-    if os.path.exists(path):
-        print(f"  OSM {kind}: сервер недоступен, беру прошлую выгрузку")
-        return open(path).read()
+    for fallback in (path, os.path.join(ROOT, "osm", f"osm2_{kind}.tsv")):
+        if os.path.exists(fallback):
+            print(f"  OSM {kind}: сервер недоступен, беру сохранённую выгрузку {os.path.basename(os.path.dirname(fallback))}/")
+            return open(fallback).read()
     print(f"  OSM {kind}: недоступен, пропускаю")
     return ""
 
